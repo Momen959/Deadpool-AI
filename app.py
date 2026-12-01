@@ -217,12 +217,16 @@ def _configured_api_url() -> str:
     return _configured_setting("DEADPOOL_API_URL").rstrip("/")
 
 
-def _configured_hf_token() -> str:
-    return _configured_setting("HF_TOKEN") or _configured_setting("HUGGINGFACEHUB_API_TOKEN")
+def _configured_provider_key(providers: dict[str, Any], provider_id: str) -> str:
+    for env_key in providers.get(provider_id, {}).get("env_keys", []):
+        val = _configured_setting(env_key)
+        if val:
+            return val
+    return ""
 
 
 @st.cache_resource(show_spinner="Loading Stage A model pipeline...")
-def _get_local_client(cache_version: str = "2026-12-01-r3") -> LocalModelClient:
+def _get_local_client(cache_version: str = "2026-12-01-r4") -> LocalModelClient:
     _ = cache_version
     return LocalModelClient()
 
@@ -254,22 +258,43 @@ def _apply_preset_to_state(preset_payload: dict[str, Any]) -> None:
     st.session_state["form_rephrase_llm"] = False
 
 
-def _ensure_form_state(presets: list[dict[str, Any]], default_hf_model: str = "meta-llama/Llama-3.1-8B-Instruct") -> None:
+def _ensure_form_state(
+    presets: list[dict[str, Any]],
+    providers: dict[str, Any],
+    default_provider: str = "openrouter",
+) -> None:
     if "form_Domain" not in st.session_state and presets:
         _apply_preset_to_state(presets[0]["payload"])
-    if "form_hf_model" not in st.session_state:
-        st.session_state["form_hf_model"] = default_hf_model
+    if "form_llm_provider" not in st.session_state or st.session_state["form_llm_provider"] not in providers:
+        # Auto-select the first provider that already has a configured API key, else default_provider.
+        chosen = next(
+            (pid for pid in providers if _configured_provider_key(providers, pid)),
+            default_provider,
+        )
+        st.session_state["form_llm_provider"] = chosen
+    pid = st.session_state["form_llm_provider"]
+    if "form_llm_model" not in st.session_state:
+        st.session_state["form_llm_model"] = providers.get(pid, {}).get("default_model", "openrouter/free")
 
 
-def _current_form_payload() -> dict[str, Any]:
+def _on_provider_change(providers: dict[str, Any]) -> None:
+    pid = st.session_state.get("form_llm_provider", "openrouter")
+    st.session_state["form_llm_model"] = providers.get(pid, {}).get("default_model", "openrouter/free")
+    st.session_state["form_llm_api_key"] = ""
+
+
+def _current_form_payload(providers: dict[str, Any] | None = None) -> dict[str, Any]:
     name = st.session_state.get("form_company_name", "").strip()
     layoffs = (
         float(st.session_state.get("form_layoffs_count", 0))
         if st.session_state.get("form_use_layoffs_rule", False)
         else None
     )
-    hf_token = st.session_state.get("form_hf_token", "").strip() or _configured_hf_token() or None
-    hf_model = (st.session_state.get("form_hf_model") or "").strip() or None
+    pid = st.session_state.get("form_llm_provider")
+    api_key = st.session_state.get("form_llm_api_key", "").strip()
+    if not api_key and providers and pid:
+        api_key = _configured_provider_key(providers, pid)
+    model = (st.session_state.get("form_llm_model") or "").strip() or None
     return {
         "company_name": name or None,
         "Domain": st.session_state["form_Domain"],
@@ -284,8 +309,9 @@ def _current_form_payload() -> dict[str, Any]:
         "AI_Adoption_Level": st.session_state["form_AI_Adoption_Level"],
         "Layoffs_2024_2025": layoffs,
         "rephrase_with_llm": bool(st.session_state.get("form_rephrase_llm", False)),
-        "llm_model": hf_model,
-        "hf_token": hf_token,
+        "llm_provider": pid,
+        "llm_model": model,
+        "llm_api_key": api_key or None,
     }
 
 
@@ -381,12 +407,18 @@ def _render_driver_chart(drivers: list[dict[str, Any]]) -> alt.Chart:
 
 def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> None:
     presets: list[dict[str, Any]] = metadata.get("presets", [])
-    hf_models: list[str] = metadata.get(
-        "hf_open_source_models",
-        ["meta-llama/Llama-3.1-8B-Instruct", "Qwen/Qwen2.5-7B-Instruct"],
-    )
-    default_hf_model: str = metadata.get("default_hf_model", hf_models[0])
-    _ensure_form_state(presets, default_hf_model=default_hf_model)
+    providers: dict[str, Any] = metadata.get("llm_providers") or {
+        "openrouter": {
+            "id": "openrouter",
+            "label": "OpenRouter (Free open-weight models)",
+            "default_model": "openrouter/free",
+            "models": ["openrouter/free", "google/gemma-4-31b-it:free"],
+            "requires_key": True,
+            "env_keys": ["OPENROUTER_API_KEY"],
+        }
+    }
+    default_provider: str = metadata.get("default_llm_provider", "openrouter")
+    _ensure_form_state(presets, providers=providers, default_provider=default_provider)
 
     st.markdown(
         '<div class="dp-header">'
@@ -404,7 +436,7 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
                 if st.button(preset["name"], key=f"preset_btn_{preset['id']}", width="stretch"):
                     _apply_preset_to_state(preset["payload"])
                     try:
-                        st.session_state["last_prediction"] = client.predict(_current_form_payload())
+                        st.session_state["last_prediction"] = client.predict(_current_form_payload(providers))
                     except ApiClientError as exc:
                         st.error(str(exc))
 
@@ -412,7 +444,7 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
     cached_pred = st.session_state.get("last_prediction")
     if not cached_pred or not cached_pred.get("recommendations") or not cached_pred.get("advisory_summary"):
         try:
-            st.session_state["last_prediction"] = client.predict(_current_form_payload())
+            st.session_state["last_prediction"] = client.predict(_current_form_payload(providers))
         except ApiClientError as exc:
             st.error(str(exc))
 
@@ -478,42 +510,62 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
                     key="form_Runway",
                 )
 
-            with st.expander("Optional advisory options (Layoffs rule & Hugging Face LLM)"):
-                st.checkbox(
-                    "Evaluate optional 2024–2025 layoffs rule (advisory only; does not affect ML risk score)",
-                    key="form_use_layoffs_rule",
-                )
-                st.number_input(
-                    "Layoffs (2024–2025 headcount reduced)",
-                    min_value=0,
-                    max_value=50000,
-                    step=1,
-                    key="form_layoffs_count",
-                )
-                st.checkbox(
-                    "Rephrase validated rules with Hugging Face open-source LLM",
-                    key="form_rephrase_llm",
-                )
-                st.selectbox(
-                    "Open-source model (Hugging Face Inference Router)",
-                    options=hf_models,
-                    accept_new_options=True,
-                    key="form_hf_model",
-                )
-                st.text_input(
-                    "Hugging Face token (optional; defaults to HF_TOKEN)",
-                    type="password",
-                    key="form_hf_token",
-                    placeholder="hf_...",
-                )
-
             submitted = st.form_submit_button("Score Closure Risk", type="primary", width="stretch")
 
         if submitted:
             try:
-                st.session_state["last_prediction"] = client.predict(_current_form_payload())
+                st.session_state["last_prediction"] = client.predict(_current_form_payload(providers))
             except ApiClientError as exc:
                 st.error(str(exc))
+
+        with st.expander("Optional advisory options (Layoffs rule & Free AI phrasing)"):
+            st.checkbox(
+                "Evaluate optional 2024–2025 layoffs rule (advisory only; does not affect ML risk score)",
+                key="form_use_layoffs_rule",
+            )
+            st.number_input(
+                "Layoffs (2024–2025 headcount reduced)",
+                min_value=0,
+                max_value=50000,
+                step=1,
+                key="form_layoffs_count",
+            )
+            st.divider()
+            st.checkbox(
+                "Rephrase validated rules with free AI provider",
+                key="form_rephrase_llm",
+            )
+            provider_ids = list(providers.keys())
+            st.selectbox(
+                "AI Provider",
+                options=provider_ids,
+                format_func=lambda pid: providers[pid]["label"],
+                key="form_llm_provider",
+                on_change=_on_provider_change,
+                args=(providers,),
+            )
+            selected_pid = st.session_state.get("form_llm_provider", default_provider)
+            selected_spec = providers.get(selected_pid, {})
+            st.selectbox(
+                "Model (choose or type any supported ID)",
+                options=selected_spec.get("models", ["openrouter/free"]),
+                accept_new_options=True,
+                key="form_llm_model",
+            )
+            if selected_spec.get("requires_key", True):
+                env_hint = ", ".join(selected_spec.get("env_keys", []))
+                has_env_key = bool(_configured_provider_key(providers, selected_pid))
+                st.text_input(
+                    f"API key (optional; {'loaded from env/Secrets' if has_env_key else f'or set {env_hint}'})",
+                    type="password",
+                    key="form_llm_api_key",
+                    placeholder="Loaded from .env / Secrets" if has_env_key else "Paste free API key...",
+                )
+            if st.button("Apply Advisory Options & Re-score", width="stretch"):
+                try:
+                    st.session_state["last_prediction"] = client.predict(_current_form_payload(providers))
+                except ApiClientError as exc:
+                    st.error(str(exc))
 
         with st.expander("Why 2024–2026 layoffs and headcount are excluded"):
             st.write(
@@ -582,8 +634,9 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
         recs = pred.get("recommendations", [])
         triggered_recs = [r for r in recs if r["triggered"]]
         advisory_model = pred.get("advisory_model")
+        advisory_provider = pred.get("advisory_provider")
         mode_label = (
-            f"Rule-Based + Hugging Face ({advisory_model})"
+            f"Rule-Based + {advisory_provider or 'AI'} ({advisory_model})"
             if pred.get("advisory_mode") == "rule_based_llm_rephrased" and advisory_model
             else "Rule-Based Advisory (Section 2.5)"
         )

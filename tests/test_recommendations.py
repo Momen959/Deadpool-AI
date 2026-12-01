@@ -58,25 +58,42 @@ def test_optional_layoff_rule_triggers_without_changing_ml_probability():
     assert layoff_rules[0].recommendation == "Review workforce costs and hiring plans."
 
 
-def test_hf_rephraser_falls_back_cleanly_without_token(monkeypatch: pytest.MonkeyPatch):
-    for key in ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN", "DEADPOOL_HF_TOKEN"):
+def test_llm_rephraser_falls_back_cleanly_without_keys(monkeypatch: pytest.MonkeyPatch):
+    for key in (
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "HF_TOKEN",
+        "HUGGINGFACEHUB_API_TOKEN",
+        "DEADPOOL_HF_TOKEN",
+        "DEADPOOL_LLM_PROVIDER",
+    ):
         monkeypatch.delenv(key, raising=False)
     svc = DeadpoolModelService()
-    distressed = StartupInput.model_validate({**SAMPLE_PRESETS[3]["payload"], "rephrase_with_llm": True})
+    distressed = StartupInput.model_validate(
+        {**SAMPLE_PRESETS[3]["payload"], "rephrase_with_llm": True, "llm_provider": "openrouter"}
+    )
     res = svc.predict_one(distressed)
     assert res.advisory_mode == "rule_based"
+    assert res.advisory_provider == "openrouter"
     assert res.advisory_model is None
+    assert res.advisory_note is not None
+    assert "OPENROUTER_API_KEY" in res.advisory_note
     assert "flagged" in res.advisory_summary.lower()
 
     triggered = [r for r in res.recommendations if r.triggered]
-    summary, mode, model, note = rephrase_with_llm(res.closure_probability, res.risk_tier, triggered, res.advisory_summary)
+    summary, mode, provider, model, note = rephrase_with_llm(
+        res.closure_probability, res.risk_tier, triggered, res.advisory_summary, llm_provider="openrouter"
+    )
     assert mode == "rule_based"
+    assert provider == "openrouter"
     assert model is None
     assert note is not None
     assert summary == res.advisory_summary
 
 
-def test_hf_rephraser_calls_router_with_open_source_model(monkeypatch: pytest.MonkeyPatch):
+def test_free_providers_call_openai_compatible_chat_completions(monkeypatch: pytest.MonkeyPatch):
     captured: dict[str, object] = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -87,13 +104,14 @@ def test_hf_rephraser_calls_router_with_open_source_model(monkeypatch: pytest.Mo
             captured["auth"] = self.headers.get("Authorization")
             captured["model"] = body.get("model")
             payload = {
+                "model": body.get("model"),
                 "choices": [
                     {
                         "message": {
                             "content": "<think>internal</think>Extend runway above 6 months and trim monthly cash burn relative to available funding."
                         }
                     }
-                ]
+                ],
             }
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(200)
@@ -112,24 +130,42 @@ def test_hf_rephraser_calls_router_with_open_source_model(monkeypatch: pytest.Mo
 
     try:
         monkeypatch.setenv("DEADPOOL_LLM_BASE_URL", f"http://127.0.0.1:{port}/v1")
-        monkeypatch.setenv("HF_TOKEN", "hf_test_token_123")
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-free-test")
         svc = DeadpoolModelService()
         distressed = StartupInput.model_validate(
             {
                 **SAMPLE_PRESETS[3]["payload"],
                 "rephrase_with_llm": True,
-                "llm_model": "Qwen/Qwen2.5-7B-Instruct",
+                "llm_provider": "openrouter",
+                "llm_model": "openrouter/free",
             }
         )
         res = svc.predict_one(distressed)
         assert captured["path"] == "/v1/chat/completions"
-        assert captured["auth"] == "Bearer hf_test_token_123"
-        assert captured["model"] == "Qwen/Qwen2.5-7B-Instruct"
+        assert captured["auth"] == "Bearer sk-or-free-test"
+        assert captured["model"] == "openrouter/free"
         assert res.advisory_mode == "rule_based_llm_rephrased"
-        assert res.advisory_model == "Qwen/Qwen2.5-7B-Instruct"
+        assert res.advisory_provider == "openrouter"
+        assert res.advisory_model == "openrouter/free"
         assert res.advisory_note is None
         assert "<think>" not in res.advisory_summary
         assert "Extend runway above 6 months" in res.advisory_summary
+
+        # Verify keyless local Ollama provider sends request cleanly without Authorization header
+        captured.clear()
+        ollama_req = StartupInput.model_validate(
+            {
+                **SAMPLE_PRESETS[3]["payload"],
+                "rephrase_with_llm": True,
+                "llm_provider": "ollama",
+                "llm_model": "llama3.1:8b",
+            }
+        )
+        res_ollama = svc.predict_one(ollama_req)
+        assert captured["auth"] is None
+        assert captured["model"] == "llama3.1:8b"
+        assert res_ollama.advisory_mode == "rule_based_llm_rephrased"
+        assert res_ollama.advisory_provider == "ollama"
     finally:
         server.shutdown()
         server.server_close()

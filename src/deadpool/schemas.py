@@ -42,16 +42,25 @@ class StartupInput(BaseModel):
     )
     rephrase_with_llm: bool = Field(
         default=False,
-        description="Optional flag to rephrase validated rule-based advice using a Hugging Face open-source model.",
+        description="Optional flag to rephrase validated rule-based advice via a free OpenAI-compatible AI provider.",
+    )
+    llm_provider: Optional[str] = Field(
+        default=None,
+        description="Provider ID: openrouter, groq, gemini, huggingface, or ollama.",
     )
     llm_model: Optional[str] = Field(
         default=None,
-        description="Optional Hugging Face model ID (e.g. meta-llama/Llama-3.1-8B-Instruct, Qwen/Qwen2.5-7B-Instruct).",
+        description="Optional model ID for the chosen provider (e.g. openrouter/free, openai/gpt-oss-20b).",
+    )
+    llm_api_key: Optional[str] = Field(
+        default=None,
+        repr=False,
+        description="Optional API key for the chosen provider; falls back to env vars when omitted.",
     )
     hf_token: Optional[str] = Field(
         default=None,
         repr=False,
-        description="Optional Hugging Face token; falls back to HF_TOKEN environment variable when omitted.",
+        description="Deprecated alias for llm_api_key when using Hugging Face.",
     )
 
 
@@ -100,6 +109,7 @@ class PredictionResponse(BaseModel):
     recommendations: list[RecommendationItem] = Field(default_factory=list)
     advisory_summary: str = ""
     advisory_mode: Literal["rule_based", "rule_based_llm_rephrased"] = "rule_based"
+    advisory_provider: Optional[str] = None
     advisory_model: Optional[str] = None
     advisory_note: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
@@ -157,6 +167,8 @@ class MetadataResponse(BaseModel):
     training_medians: dict[str, float]
     winsorizer_caps: dict[str, float]
     rule_thresholds: dict[str, dict[str, Any]]
+    llm_providers: dict[str, dict[str, Any]]
+    default_llm_provider: str
     hf_open_source_models: list[str]
     default_hf_model: str
     feature_importances: list[dict[str, Any]]

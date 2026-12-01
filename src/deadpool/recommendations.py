@@ -1,4 +1,4 @@
-"""Rule-based advisory engine (Section 2.5) and optional Hugging Face open-source LLM phrasing."""
+"""Rule-based advisory engine (Section 2.5) and optional free multi-provider LLM phrasing."""
 
 from __future__ import annotations
 
@@ -22,6 +22,81 @@ HF_OPEN_SOURCE_MODELS: list[str] = [
     "deepseek-ai/DeepSeek-R1:fastest",
     "google/gemma-2-9b-it",
 ]
+
+DEFAULT_LLM_PROVIDER = "openrouter"
+LLM_PROVIDERS: dict[str, dict[str, Any]] = {
+    "openrouter": {
+        "label": "OpenRouter (Free open-weight models)",
+        "base_url": "https://openrouter.ai/api/v1",
+        "env_keys": ("OPENROUTER_API_KEY",),
+        "requires_key": True,
+        "default_model": "openrouter/free",
+        "models": [
+            "openrouter/free",
+            "google/gemma-4-31b-it:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        ],
+    },
+    "groq": {
+        "label": "Groq (Free fast open-weight tier)",
+        "base_url": "https://api.groq.com/openai/v1",
+        "env_keys": ("GROQ_API_KEY",),
+        "requires_key": True,
+        "default_model": "openai/gpt-oss-20b",
+        "models": [
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b",
+        ],
+    },
+    "gemini": {
+        "label": "Google AI Studio (Free tier)",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "env_keys": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        "requires_key": True,
+        "default_model": "gemini-4-hydrogen",
+        "models": [
+            "gemini-4-hydrogen",
+            "gemma-4-31b-it",
+        ],
+    },
+    "huggingface": {
+        "label": "Hugging Face Inference Router",
+        "base_url": HF_ROUTER_BASE_URL,
+        "env_keys": ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN", "DEADPOOL_HF_TOKEN"),
+        "requires_key": True,
+        "default_model": DEFAULT_HF_MODEL,
+        "models": HF_OPEN_SOURCE_MODELS,
+    },
+    "ollama": {
+        "label": "Local Ollama (Offline, no key)",
+        "base_url": "http://localhost:11434/v1",
+        "env_keys": (),
+        "requires_key": False,
+        "default_model": "llama3.1:8b",
+        "models": [
+            "llama3.1:8b",
+            "qwen2.5:7b",
+            "gemma3:4b",
+        ],
+    },
+}
+
+
+def get_public_provider_catalog() -> dict[str, dict[str, Any]]:
+    """Return provider options for /metadata without exposing any credentials."""
+    return {
+        pid: {
+            "id": pid,
+            "label": spec["label"],
+            "default_model": spec["default_model"],
+            "models": list(spec["models"]),
+            "requires_key": bool(spec["requires_key"]),
+            "env_keys": list(spec["env_keys"]),
+        }
+        for pid, spec in LLM_PROVIDERS.items()
+    }
 
 
 def derive_training_thresholds(
@@ -73,7 +148,6 @@ def evaluate_rule_based_recommendations(
     """Evaluate Section 2.5 deterministic financial rules without calling an LLM."""
     items: list[RecommendationItem] = []
 
-    # Rule 1: Runway below 6 months
     runway_thr = float(rule_thresholds["runway_below_6m"]["threshold"])
     runway_val = float(item.Runway_Months_2024)
     items.append(
@@ -90,7 +164,6 @@ def evaluate_rule_based_recommendations(
         )
     )
 
-    # Rule 2: Burn-to-funding ratio above training threshold
     bf_thr = float(rule_thresholds["burn_to_funding_high"]["threshold"])
     bf_val = engineered.get("Burn_Funding_Ratio")
     bf_triggered = bf_val is not None and bf_val > bf_thr
@@ -108,7 +181,6 @@ def evaluate_rule_based_recommendations(
         )
     )
 
-    # Rule 3: Layoff ratio (if optionally supplied for advisory check) or pre-layoff Burn per Employee
     if item.Layoffs_2024_2025 is not None and item.Peak_Headcount_2023 > 0:
         layoff_ratio = float(item.Layoffs_2024_2025) / float(item.Peak_Headcount_2023)
         layoff_thr = float(rule_thresholds["layoff_ratio_high"]["threshold"])
@@ -144,7 +216,6 @@ def evaluate_rule_based_recommendations(
             )
         )
 
-    # Rule 4: Revenue-to-burn below lower-tail threshold
     rtb_thr = float(rule_thresholds["revenue_to_burn_low"]["threshold"])
     rtb_val = engineered.get("Revenue_to_Burn")
     rtb_triggered = rtb_val is not None and rtb_val < rtb_thr
@@ -162,7 +233,6 @@ def evaluate_rule_based_recommendations(
         )
     )
 
-    # Rule 5: Funding efficiency below lower-tail threshold
     fe_thr = float(rule_thresholds["funding_efficiency_low"]["threshold"])
     fe_val = engineered.get("Funding_Efficiency")
     fe_triggered = fe_val is not None and fe_val < fe_thr
@@ -193,14 +263,30 @@ def evaluate_rule_based_recommendations(
     return items, summary
 
 
-def _resolve_hf_token(explicit_token: str | None = None) -> str:
-    if explicit_token and explicit_token.strip():
-        return explicit_token.strip()
-    for env_key in ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN", "DEADPOOL_HF_TOKEN"):
+def _resolve_provider_id(explicit_provider: str | None = None) -> str:
+    if explicit_provider and explicit_provider.strip().lower() in LLM_PROVIDERS:
+        return explicit_provider.strip().lower()
+    env_prov = os.getenv("DEADPOOL_LLM_PROVIDER", "").strip().lower()
+    if env_prov in LLM_PROVIDERS:
+        return env_prov
+    for pid, spec in LLM_PROVIDERS.items():
+        if any(os.getenv(k, "").strip() for k in spec["env_keys"]):
+            return pid
+    return DEFAULT_LLM_PROVIDER
+
+
+def _resolve_provider_key(provider_id: str, explicit_key: str | None = None) -> str:
+    if explicit_key and explicit_key.strip():
+        return explicit_key.strip()
+    for env_key in LLM_PROVIDERS[provider_id]["env_keys"]:
         val = os.getenv(env_key, "").strip()
         if val:
             return val
     return ""
+
+
+def _resolve_hf_token(explicit_token: str | None = None) -> str:
+    return _resolve_provider_key("huggingface", explicit_token)
 
 
 def _strip_reasoning_tags(text: str) -> str:
@@ -213,23 +299,37 @@ def rephrase_with_llm(
     risk_tier: str,
     triggered_items: list[RecommendationItem],
     fallback_summary: str,
+    llm_provider: str | None = None,
     llm_model: str | None = None,
+    llm_api_key: str | None = None,
     hf_token: str | None = None,
-) -> tuple[str, Literal["rule_based", "rule_based_llm_rephrased"], str | None, str | None]:
-    """Optionally rephrase validated rule-based advice via Hugging Face Inference Providers."""
+) -> tuple[str, Literal["rule_based", "rule_based_llm_rephrased"], str | None, str | None, str | None]:
+    """Optionally rephrase validated rule-based advice using a free OpenAI-compatible provider."""
     if not triggered_items:
-        return fallback_summary, "rule_based", None, None
+        return fallback_summary, "rule_based", None, None, None
 
-    token = _resolve_hf_token(hf_token)
-    if not token:
-        return fallback_summary, "rule_based", None, "No HF_TOKEN configured; showing deterministic rule summary."
+    # Honor explicit hf_token when provider wasn't overridden to something else.
+    inferred_provider = "huggingface" if (hf_token and not llm_provider) else llm_provider
+    provider_id = _resolve_provider_id(inferred_provider)
+    spec = LLM_PROVIDERS[provider_id]
+    token = _resolve_provider_key(provider_id, llm_api_key or hf_token)
 
-    base_url = os.getenv("DEADPOOL_LLM_BASE_URL", HF_ROUTER_BASE_URL).strip().rstrip("/")
+    if spec["requires_key"] and not token:
+        env_hint = spec["env_keys"][0] if spec["env_keys"] else "API key"
+        return (
+            fallback_summary,
+            "rule_based",
+            provider_id,
+            None,
+            f"No {env_hint} configured for {spec['label']}; showing deterministic rule summary.",
+        )
+
+    base_url = os.getenv("DEADPOOL_LLM_BASE_URL", spec["base_url"]).strip().rstrip("/")
     model = (
         (llm_model or "").strip()
-        or os.getenv("DEADPOOL_HF_MODEL", "").strip()
         or os.getenv("DEADPOOL_LLM_MODEL", "").strip()
-        or DEFAULT_HF_MODEL
+        or os.getenv("DEADPOOL_HF_MODEL", "").strip()
+        or str(spec["default_model"])
     )
 
     rules_bullet_list = "\n".join(
@@ -243,15 +343,22 @@ def rephrase_with_llm(
         "Do not invent any new advice, metrics, or numbers."
     )
 
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if provider_id == "openrouter":
+        headers["HTTP-Referer"] = "https://deadpool-ai.streamlit.app"
+        headers["X-Title"] = "Deadpool AI"
+
     note: str | None = None
     try:
         resp = httpx.post(
             f"{base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {token}"},
+            headers=headers,
             json={
                 "model": model,
                 "temperature": 0.2,
-                "max_tokens": 180,
+                "max_tokens": 220,
                 "messages": [
                     {
                         "role": "system",
@@ -260,18 +367,25 @@ def rephrase_with_llm(
                     {"role": "user", "content": prompt},
                 ],
             },
-            timeout=15.0,
+            timeout=18.0,
         )
         if resp.is_success:
-            content = resp.json()["choices"][0]["message"]["content"]
+            data = resp.json()
+            choice = data["choices"][0]
+            msg = choice.get("message", {})
+            content = msg.get("content") or ""
             cleaned = _strip_reasoning_tags(str(content))
+            actual_model = str(data.get("model") or model)
             if cleaned:
-                return cleaned, "rule_based_llm_rephrased", model, None
+                return cleaned, "rule_based_llm_rephrased", provider_id, actual_model, None
+            note = f"{provider_id} returned an empty message; using deterministic rules."
         elif resp.status_code == 402:
-            note = "Hugging Face returned HTTP 402 (Inference Providers credits needed); using deterministic rules."
+            note = f"{provider_id} returned HTTP 402 (credits exhausted); using deterministic rules."
+        elif resp.status_code == 429:
+            note = f"{provider_id} rate limit reached (HTTP 429); retry shortly or switch free model."
         else:
-            note = f"Hugging Face returned HTTP {resp.status_code}; using deterministic rules."
+            note = f"{provider_id} returned HTTP {resp.status_code}; using deterministic rules."
     except Exception:
-        note = "Hugging Face endpoint unreachable; using deterministic rules."
+        note = f"{provider_id} endpoint unreachable; using deterministic rules."
 
-    return fallback_summary, "rule_based", None, note
+    return fallback_summary, "rule_based", provider_id, None, note

@@ -19,9 +19,11 @@ from deadpool.config import SRC_DIR, Settings, get_settings
 from deadpool.portable_model import PortableChampionPipeline
 from deadpool.recommendations import (
     DEFAULT_HF_MODEL,
+    DEFAULT_LLM_PROVIDER,
     HF_OPEN_SOURCE_MODELS,
     derive_training_thresholds,
     evaluate_rule_based_recommendations,
+    get_public_provider_catalog,
     rephrase_with_llm,
 )
 from deadpool.schemas import (
@@ -359,6 +361,8 @@ class DeadpoolModelService:
             training_medians={k: round(v, 4) for k, v in self.training_medians.items()},
             winsorizer_caps={k: round(v, 4) for k, v in self.winsorizer_caps.items()},
             rule_thresholds=self.rule_thresholds,
+            llm_providers=get_public_provider_catalog(),
+            default_llm_provider=DEFAULT_LLM_PROVIDER,
             hf_open_source_models=HF_OPEN_SOURCE_MODELS,
             default_hf_model=DEFAULT_HF_MODEL,
             feature_importances=self.feature_importances,
@@ -526,16 +530,19 @@ class DeadpoolModelService:
             rule_thresholds=self.rule_thresholds,
         )
         advisory_mode = "rule_based"
+        advisory_provider = None
         advisory_model = None
         advisory_note = None
         if item.rephrase_with_llm:
             triggered = [r for r in recommendations if r.triggered]
-            advisory_summary, advisory_mode, advisory_model, advisory_note = rephrase_with_llm(
+            advisory_summary, advisory_mode, advisory_provider, advisory_model, advisory_note = rephrase_with_llm(
                 closure_probability=prob,
                 risk_tier=tier,
                 triggered_items=triggered,
                 fallback_summary=advisory_summary,
+                llm_provider=item.llm_provider,
                 llm_model=item.llm_model,
+                llm_api_key=item.llm_api_key,
                 hf_token=item.hf_token,
             )
 
@@ -554,6 +561,7 @@ class DeadpoolModelService:
             recommendations=recommendations,
             advisory_summary=advisory_summary,
             advisory_mode=advisory_mode,
+            advisory_provider=advisory_provider,
             advisory_model=advisory_model,
             advisory_note=advisory_note,
             warnings=warnings,

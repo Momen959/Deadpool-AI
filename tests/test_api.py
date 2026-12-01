@@ -28,6 +28,8 @@ def test_health_and_metadata(client: TestClient):
     assert "Web3/Crypto" in m_data["categories"]["Domain"]
     assert "Funding_to_Burn" in m_data["training_medians"]
     assert "burn_to_funding_high" in m_data["rule_thresholds"]
+    assert "openrouter" in m_data["llm_providers"]
+    assert "groq" in m_data["llm_providers"]
     assert "meta-llama/Llama-3.1-8B-Instruct" in m_data["hf_open_source_models"]
     assert len(m_data["feature_importances"]) > 10
 
