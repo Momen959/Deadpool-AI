@@ -18,6 +18,8 @@ import sklearn
 from deadpool.config import SRC_DIR, Settings, get_settings
 from deadpool.portable_model import PortableChampionPipeline
 from deadpool.recommendations import (
+    DEFAULT_HF_MODEL,
+    HF_OPEN_SOURCE_MODELS,
     derive_training_thresholds,
     evaluate_rule_based_recommendations,
     rephrase_with_llm,
@@ -357,6 +359,8 @@ class DeadpoolModelService:
             training_medians={k: round(v, 4) for k, v in self.training_medians.items()},
             winsorizer_caps={k: round(v, 4) for k, v in self.winsorizer_caps.items()},
             rule_thresholds=self.rule_thresholds,
+            hf_open_source_models=HF_OPEN_SOURCE_MODELS,
+            default_hf_model=DEFAULT_HF_MODEL,
             feature_importances=self.feature_importances,
             presets=SAMPLE_PRESETS,
         )
@@ -522,13 +526,16 @@ class DeadpoolModelService:
             rule_thresholds=self.rule_thresholds,
         )
         advisory_mode = "rule_based"
+        advisory_model = None
         if item.rephrase_with_llm:
             triggered = [r for r in recommendations if r.triggered]
-            advisory_summary, advisory_mode = rephrase_with_llm(
+            advisory_summary, advisory_mode, advisory_model = rephrase_with_llm(
                 closure_probability=prob,
                 risk_tier=tier,
                 triggered_items=triggered,
                 fallback_summary=advisory_summary,
+                llm_model=item.llm_model,
+                hf_token=item.hf_token,
             )
 
         return PredictionResponse(
@@ -546,6 +553,7 @@ class DeadpoolModelService:
             recommendations=recommendations,
             advisory_summary=advisory_summary,
             advisory_mode=advisory_mode,
+            advisory_model=advisory_model,
             warnings=warnings,
         )
 

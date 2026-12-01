@@ -1,8 +1,9 @@
-"""Rule-based advisory engine (Section 2.5) and optional LLM phrasing wrapper."""
+"""Rule-based advisory engine (Section 2.5) and optional Hugging Face open-source LLM phrasing."""
 
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Literal
 
 import httpx
@@ -11,6 +12,16 @@ from deadpool.schemas import RecommendationItem, StartupInput
 
 RUNWAY_CRITICAL_MONTHS = 6.0
 DEFAULT_LAYOFF_RATIO_THRESHOLD = 0.15
+
+HF_ROUTER_BASE_URL = "https://router.huggingface.co/v1"
+DEFAULT_HF_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
+HF_OPEN_SOURCE_MODELS: list[str] = [
+    "meta-llama/Llama-3.1-8B-Instruct",
+    "Qwen/Qwen2.5-7B-Instruct",
+    "mistralai/Mistral-7B-Instruct-v0.3",
+    "deepseek-ai/DeepSeek-R1:fastest",
+    "google/gemma-2-9b-it",
+]
 
 
 def derive_training_thresholds(
@@ -133,14 +144,14 @@ def evaluate_rule_based_recommendations(
             )
         )
 
-    # Rule 4: Revenue-to-burn below training median
+    # Rule 4: Revenue-to-burn below lower-tail threshold
     rtb_thr = float(rule_thresholds["revenue_to_burn_low"]["threshold"])
     rtb_val = engineered.get("Revenue_to_Burn")
     rtb_triggered = rtb_val is not None and rtb_val < rtb_thr
     items.append(
         RecommendationItem(
             rule_id="revenue_to_burn_low",
-            rule_name="Revenue-to-burn below training median",
+            rule_name="Revenue-to-burn below lower threshold",
             triggered=rtb_triggered,
             metric_name="Revenue_to_Burn",
             metric_value=round(rtb_val, 4) if rtb_val is not None else None,
@@ -151,14 +162,14 @@ def evaluate_rule_based_recommendations(
         )
     )
 
-    # Rule 5: Funding efficiency below training median
+    # Rule 5: Funding efficiency below lower-tail threshold
     fe_thr = float(rule_thresholds["funding_efficiency_low"]["threshold"])
     fe_val = engineered.get("Funding_Efficiency")
     fe_triggered = fe_val is not None and fe_val < fe_thr
     items.append(
         RecommendationItem(
             rule_id="funding_efficiency_low",
-            rule_name="Funding efficiency below training median",
+            rule_name="Funding efficiency below lower threshold",
             triggered=fe_triggered,
             metric_name="Funding_Efficiency",
             metric_value=round(fe_val, 4) if fe_val is not None else None,
@@ -182,19 +193,41 @@ def evaluate_rule_based_recommendations(
     return items, summary
 
 
+def _resolve_hf_token(explicit_token: str | None = None) -> str:
+    if explicit_token and explicit_token.strip():
+        return explicit_token.strip()
+    for env_key in ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN", "DEADPOOL_HF_TOKEN"):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _strip_reasoning_tags(text: str) -> str:
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    return cleaned or text.strip()
+
+
 def rephrase_with_llm(
     closure_probability: float,
     risk_tier: str,
     triggered_items: list[RecommendationItem],
     fallback_summary: str,
-) -> tuple[str, Literal["rule_based", "rule_based_llm_rephrased"]]:
-    """Optionally rephrase validated rule-based advice into friendlier prose via an LLM."""
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key or not triggered_items:
-        return fallback_summary, "rule_based"
+    llm_model: str | None = None,
+    hf_token: str | None = None,
+) -> tuple[str, Literal["rule_based", "rule_based_llm_rephrased"], str | None]:
+    """Optionally rephrase validated rule-based advice via Hugging Face Inference Providers."""
+    token = _resolve_hf_token(hf_token)
+    if not token or not triggered_items:
+        return fallback_summary, "rule_based", None
 
-    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    model = os.getenv("DEADPOOL_LLM_MODEL", "gpt-4o-mini")
+    base_url = os.getenv("DEADPOOL_LLM_BASE_URL", HF_ROUTER_BASE_URL).strip().rstrip("/")
+    model = (
+        (llm_model or "").strip()
+        or os.getenv("DEADPOOL_HF_MODEL", "").strip()
+        or os.getenv("DEADPOOL_LLM_MODEL", "").strip()
+        or DEFAULT_HF_MODEL
+    )
 
     rules_bullet_list = "\n".join(
         f"- {r.rule_name} ({r.metric_name}={r.metric_value}, threshold={r.threshold_value}): {r.recommendation}"
@@ -210,11 +243,11 @@ def rephrase_with_llm(
     try:
         resp = httpx.post(
             f"{base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers={"Authorization": f"Bearer {token}"},
             json={
                 "model": model,
                 "temperature": 0.2,
-                "max_tokens": 160,
+                "max_tokens": 180,
                 "messages": [
                     {
                         "role": "system",
@@ -223,13 +256,14 @@ def rephrase_with_llm(
                     {"role": "user", "content": prompt},
                 ],
             },
-            timeout=10.0,
+            timeout=15.0,
         )
         if resp.is_success:
-            content = resp.json()["choices"][0]["message"]["content"].strip()
-            if content:
-                return content, "rule_based_llm_rephrased"
+            content = resp.json()["choices"][0]["message"]["content"]
+            cleaned = _strip_reasoning_tags(str(content))
+            if cleaned:
+                return cleaned, "rule_based_llm_rephrased", model
     except Exception:
         pass
 
-    return fallback_summary, "rule_based"
+    return fallback_summary, "rule_based", None

@@ -74,6 +74,16 @@ Or run them separately:
 - `POST /predict/batch` — Bulk JSON scoring (up to 2,000 startups).
 - `POST /predict/csv` — CSV upload scoring with schema and row validation.
 
+## Hugging Face open-source LLM phrasing (optional)
+
+Section 2.5 recommendations are always evaluated deterministically from Stage A training thresholds. To optionally rephrase validated findings with open-source models via the [Hugging Face Inference Providers router](https://router.huggingface.co/v1/chat/completions) (such as `meta-llama/Llama-3.1-8B-Instruct`, `Qwen/Qwen2.5-7B-Instruct`, `mistralai/Mistral-7B-Instruct-v0.3`, or `deepseek-ai/DeepSeek-R1:fastest`):
+
+```powershell
+$env:HF_TOKEN="hf_..."
+```
+
+On Streamlit Community Cloud, add `HF_TOKEN = "hf_..."` in **App settings → Secrets** or paste it directly into the optional token box in the Screener expander.
+
 ## Testing
 
 ```powershell

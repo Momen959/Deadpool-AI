@@ -42,7 +42,16 @@ class StartupInput(BaseModel):
     )
     rephrase_with_llm: bool = Field(
         default=False,
-        description="Optional flag to rephrase validated rule-based advice in friendlier text when OPENAI_API_KEY is configured.",
+        description="Optional flag to rephrase validated rule-based advice using a Hugging Face open-source model.",
+    )
+    llm_model: Optional[str] = Field(
+        default=None,
+        description="Optional Hugging Face model ID (e.g. meta-llama/Llama-3.1-8B-Instruct, Qwen/Qwen2.5-7B-Instruct).",
+    )
+    hf_token: Optional[str] = Field(
+        default=None,
+        repr=False,
+        description="Optional Hugging Face token; falls back to HF_TOKEN environment variable when omitted.",
     )
 
 
@@ -91,6 +100,7 @@ class PredictionResponse(BaseModel):
     recommendations: list[RecommendationItem] = Field(default_factory=list)
     advisory_summary: str = ""
     advisory_mode: Literal["rule_based", "rule_based_llm_rephrased"] = "rule_based"
+    advisory_model: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -146,6 +156,8 @@ class MetadataResponse(BaseModel):
     training_medians: dict[str, float]
     winsorizer_caps: dict[str, float]
     rule_thresholds: dict[str, dict[str, Any]]
+    hf_open_source_models: list[str]
+    default_hf_model: str
     feature_importances: list[dict[str, Any]]
     presets: list[dict[str, Any]]
 

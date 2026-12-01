@@ -197,17 +197,25 @@ RATIO_LABELS = {
 }
 
 
-def _configured_api_url() -> str:
-    env_url = os.getenv("DEADPOOL_API_URL", "").strip()
-    if env_url:
-        return env_url.rstrip("/")
+def _configured_setting(key: str) -> str:
+    env_val = os.getenv(key, "").strip()
+    if env_val:
+        return env_val
     try:
-        sec_url = str(st.secrets.get("DEADPOOL_API_URL", "")).strip()
-        if sec_url:
-            return sec_url.rstrip("/")
+        sec_val = str(st.secrets.get(key, "")).strip()
+        if sec_val:
+            return sec_val
     except Exception:
         pass
     return ""
+
+
+def _configured_api_url() -> str:
+    return _configured_setting("DEADPOOL_API_URL").rstrip("/")
+
+
+def _configured_hf_token() -> str:
+    return _configured_setting("HF_TOKEN") or _configured_setting("HUGGINGFACEHUB_API_TOKEN")
 
 
 @st.cache_resource(show_spinner="Loading Stage A model pipeline...")
@@ -242,9 +250,11 @@ def _apply_preset_to_state(preset_payload: dict[str, Any]) -> None:
     st.session_state["form_rephrase_llm"] = False
 
 
-def _ensure_form_state(presets: list[dict[str, Any]]) -> None:
+def _ensure_form_state(presets: list[dict[str, Any]], default_hf_model: str = "meta-llama/Llama-3.1-8B-Instruct") -> None:
     if "form_Domain" not in st.session_state and presets:
         _apply_preset_to_state(presets[0]["payload"])
+    if "form_hf_model" not in st.session_state:
+        st.session_state["form_hf_model"] = default_hf_model
 
 
 def _current_form_payload() -> dict[str, Any]:
@@ -254,6 +264,8 @@ def _current_form_payload() -> dict[str, Any]:
         if st.session_state.get("form_use_layoffs_rule", False)
         else None
     )
+    hf_token = st.session_state.get("form_hf_token", "").strip() or _configured_hf_token() or None
+    hf_model = (st.session_state.get("form_hf_model") or "").strip() or None
     return {
         "company_name": name or None,
         "Domain": st.session_state["form_Domain"],
@@ -268,6 +280,8 @@ def _current_form_payload() -> dict[str, Any]:
         "AI_Adoption_Level": st.session_state["form_AI_Adoption_Level"],
         "Layoffs_2024_2025": layoffs,
         "rephrase_with_llm": bool(st.session_state.get("form_rephrase_llm", False)),
+        "llm_model": hf_model,
+        "hf_token": hf_token,
     }
 
 
@@ -363,7 +377,12 @@ def _render_driver_chart(drivers: list[dict[str, Any]]) -> alt.Chart:
 
 def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> None:
     presets: list[dict[str, Any]] = metadata.get("presets", [])
-    _ensure_form_state(presets)
+    hf_models: list[str] = metadata.get(
+        "hf_open_source_models",
+        ["meta-llama/Llama-3.1-8B-Instruct", "Qwen/Qwen2.5-7B-Instruct"],
+    )
+    default_hf_model: str = metadata.get("default_hf_model", hf_models[0])
+    _ensure_form_state(presets, default_hf_model=default_hf_model)
 
     st.markdown(
         '<div class="dp-header">'
@@ -454,7 +473,7 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
                     key="form_Runway",
                 )
 
-            with st.expander("Optional advisory options (Layoffs rule & LLM phrasing)"):
+            with st.expander("Optional advisory options (Layoffs rule & Hugging Face LLM)"):
                 st.checkbox(
                     "Evaluate optional 2024–2025 layoffs rule (advisory only; does not affect ML risk score)",
                     key="form_use_layoffs_rule",
@@ -467,8 +486,20 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
                     key="form_layoffs_count",
                 )
                 st.checkbox(
-                    "Rephrase validated rules with LLM (requires OPENAI_API_KEY)",
+                    "Rephrase validated rules with Hugging Face open-source LLM",
                     key="form_rephrase_llm",
+                )
+                st.selectbox(
+                    "Open-source model (Hugging Face Inference Router)",
+                    options=hf_models,
+                    accept_new_options=True,
+                    key="form_hf_model",
+                )
+                st.text_input(
+                    "Hugging Face token (optional; defaults to HF_TOKEN)",
+                    type="password",
+                    key="form_hf_token",
+                    placeholder="hf_...",
                 )
 
             submitted = st.form_submit_button("Score Closure Risk", type="primary", width="stretch")
@@ -547,9 +578,10 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
             ["Actionable Recommendations", "Sensitivity Drivers", "Engineered Ratios vs Median"]
         )
         with tab_advice:
+            advisory_model = pred.get("advisory_model")
             mode_label = (
-                "Rule-Based + LLM Rephrased"
-                if pred.get("advisory_mode") == "rule_based_llm_rephrased"
+                f"Rule-Based + Hugging Face ({advisory_model})"
+                if pred.get("advisory_mode") == "rule_based_llm_rephrased" and advisory_model
                 else "Rule-Based Advisory (Section 2.5)"
             )
             st.caption(
@@ -557,6 +589,8 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
             )
             recs = pred.get("recommendations", [])
             triggered_recs = [r for r in recs if r["triggered"]]
+            if st.session_state.get("form_rephrase_llm") and triggered_recs and pred.get("advisory_mode") == "rule_based":
+                st.info("No active Hugging Face token detected (or endpoint unavailable); showing deterministic rule summary.")
             if triggered_recs:
                 st.warning(pred.get("advisory_summary", ""))
             else:
