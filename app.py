@@ -17,6 +17,7 @@ SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from deadpool.config import load_local_env  # noqa: E402
 from deadpool.ui_client import (  # noqa: E402
     ApiClientError,
     DeadpoolApiClient,
@@ -24,6 +25,8 @@ from deadpool.ui_client import (  # noqa: E402
     build_driver_chart_df,
     format_driver_value,
 )
+
+load_local_env()
 
 st.set_page_config(
     page_title="Deadpool AI · Closure Early Warning",

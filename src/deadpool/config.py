@@ -10,6 +10,37 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 SRC_DIR = ROOT_DIR / "src"
 DEFAULT_ARTIFACTS_DIR = ROOT_DIR / "artifacts"
 
+_ENV_LOADED = False
+
+
+def load_local_env(env_path: Path | None = None, *, force: bool = False) -> None:
+    """Populate os.environ from a local .env file without overriding existing variables."""
+    global _ENV_LOADED
+    if _ENV_LOADED and not force and env_path is None:
+        return
+
+    target = env_path or (ROOT_DIR / ".env")
+    if env_path is None:
+        _ENV_LOADED = True
+    if not target.is_file():
+        return
+
+    for raw_line in target.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        if key:
+            os.environ.setdefault(key, val)
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -30,6 +61,7 @@ class Settings:
 
 def get_settings() -> Settings:
     """Build runtime settings from environment variables with local defaults."""
+    load_local_env()
     artifacts_dir = Path(os.getenv("DEADPOOL_ARTIFACTS_DIR", str(DEFAULT_ARTIFACTS_DIR))).resolve()
     models_dir = Path(os.getenv("DEADPOOL_MODELS_DIR", str(artifacts_dir / "models"))).resolve()
     reports_dir = Path(os.getenv("DEADPOOL_REPORTS_DIR", str(artifacts_dir / "reports"))).resolve()

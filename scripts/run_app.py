@@ -11,6 +11,11 @@ from pathlib import Path
 import httpx
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT_DIR / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from deadpool.config import load_local_env  # noqa: E402
 
 
 def wait_for_http(
@@ -36,6 +41,7 @@ def wait_for_http(
 
 
 def main() -> int:
+    load_local_env()
     api_host = os.getenv("DEADPOOL_API_HOST", "127.0.0.1")
     api_port = os.getenv("DEADPOOL_API_PORT", "8000")
     ui_port = os.getenv("DEADPOOL_UI_PORT", "8501")

@@ -156,3 +156,21 @@ def test_evaluate_rule_based_directly_on_zero_denominator_engineered_features():
     assert "runway_below_6m" in triggered
     assert "funding_efficiency_low" in triggered
     assert "Focus on extending the runway" in summary
+
+
+def test_load_local_env_populates_without_overwriting(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    from deadpool.config import load_local_env
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        '# comment\nDUMMY_HF_TEST="hf_from_file"\nexport DUMMY_OVERRIDE_TEST=from_file\n',
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("DUMMY_HF_TEST", raising=False)
+    monkeypatch.setenv("DUMMY_OVERRIDE_TEST", "already_set")
+
+    load_local_env(env_file, force=True)
+    import os
+
+    assert os.getenv("DUMMY_HF_TEST") == "hf_from_file"
+    assert os.getenv("DUMMY_OVERRIDE_TEST") == "already_set"
