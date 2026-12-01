@@ -40,6 +40,10 @@ class StartupInput(BaseModel):
         ge=0.0,
         description="Excluded from main model predictions due to post-outcome timing audit.",
     )
+    rephrase_with_llm: bool = Field(
+        default=False,
+        description="Optional flag to rephrase validated rule-based advice in friendlier text when OPENAI_API_KEY is configured.",
+    )
 
 
 class DriverContribution(BaseModel):
@@ -56,6 +60,20 @@ class DriverContribution(BaseModel):
     direction: Literal["increases_risk", "reduces_risk", "neutral"]
 
 
+class RecommendationItem(BaseModel):
+    """Deterministic Section 2.5 rule evaluation and validated action guidance."""
+
+    rule_id: str
+    rule_name: str
+    triggered: bool
+    metric_name: str
+    metric_value: Optional[float] = None
+    threshold_value: float
+    threshold_source: str
+    recommendation: str
+    severity: Literal["high", "medium", "ok"]
+
+
 class PredictionResponse(BaseModel):
     """Single-startup closure risk prediction and diagnostic breakdown."""
 
@@ -70,6 +88,9 @@ class PredictionResponse(BaseModel):
     calibration_method: str
     engineered_features: dict[str, Optional[float]]
     drivers: list[DriverContribution]
+    recommendations: list[RecommendationItem] = Field(default_factory=list)
+    advisory_summary: str = ""
+    advisory_mode: Literal["rule_based", "rule_based_llm_rephrased"] = "rule_based"
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -124,6 +145,7 @@ class MetadataResponse(BaseModel):
     categories: dict[str, list[str]]
     training_medians: dict[str, float]
     winsorizer_caps: dict[str, float]
+    rule_thresholds: dict[str, dict[str, Any]]
     feature_importances: list[dict[str, Any]]
     presets: list[dict[str, Any]]
 

@@ -237,6 +237,9 @@ def _apply_preset_to_state(preset_payload: dict[str, Any]) -> None:
     st.session_state["form_Monthly_Burn"] = float(preset_payload["Monthly_Burn_Rate_Millions"])
     st.session_state["form_Runway"] = float(preset_payload["Runway_Months_2024"])
     st.session_state["form_Peak_Headcount"] = int(preset_payload["Peak_Headcount_2023"])
+    st.session_state["form_use_layoffs_rule"] = False
+    st.session_state["form_layoffs_count"] = 0
+    st.session_state["form_rephrase_llm"] = False
 
 
 def _ensure_form_state(presets: list[dict[str, Any]]) -> None:
@@ -246,6 +249,11 @@ def _ensure_form_state(presets: list[dict[str, Any]]) -> None:
 
 def _current_form_payload() -> dict[str, Any]:
     name = st.session_state.get("form_company_name", "").strip()
+    layoffs = (
+        float(st.session_state.get("form_layoffs_count", 0))
+        if st.session_state.get("form_use_layoffs_rule", False)
+        else None
+    )
     return {
         "company_name": name or None,
         "Domain": st.session_state["form_Domain"],
@@ -258,6 +266,8 @@ def _current_form_payload() -> dict[str, Any]:
         "Peak_Headcount_2023": int(st.session_state["form_Peak_Headcount"]),
         "Investor_Tier": st.session_state["form_Investor_Tier"],
         "AI_Adoption_Level": st.session_state["form_AI_Adoption_Level"],
+        "Layoffs_2024_2025": layoffs,
+        "rephrase_with_llm": bool(st.session_state.get("form_rephrase_llm", False)),
     }
 
 
@@ -298,11 +308,12 @@ def _render_sidebar(api_url_init: str) -> tuple[str, str, Any | None, dict[str, 
                 client = None
         else:
             # Prefer a running local FastAPI backend if present; otherwise run embedded for Streamlit Cloud.
+            probe_url = os.getenv("DEADPOOL_LOCAL_PROBE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
             try:
-                local_api = DeadpoolApiClient("http://127.0.0.1:8000", timeout=1.0)
+                local_api = DeadpoolApiClient(probe_url, timeout=1.0)
                 health_info = local_api.health()
                 client = local_api
-                api_url = "http://127.0.0.1:8000"
+                api_url = probe_url
             except ApiClientError:
                 client = _get_local_client()
                 health_info = client.health()
@@ -443,6 +454,23 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
                     key="form_Runway",
                 )
 
+            with st.expander("Optional advisory options (Layoffs rule & LLM phrasing)"):
+                st.checkbox(
+                    "Evaluate optional 2024–2025 layoffs rule (advisory only; does not affect ML risk score)",
+                    key="form_use_layoffs_rule",
+                )
+                st.number_input(
+                    "Layoffs (2024–2025 headcount reduced)",
+                    min_value=0,
+                    max_value=50000,
+                    step=1,
+                    key="form_layoffs_count",
+                )
+                st.checkbox(
+                    "Rephrase validated rules with LLM (requires OPENAI_API_KEY)",
+                    key="form_rephrase_llm",
+                )
+
             submitted = st.form_submit_button("Score Closure Risk", type="primary", width="stretch")
 
         if submitted:
@@ -515,7 +543,40 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
         for warn in pred.get("warnings", []):
             st.warning(warn)
 
-        tab_drivers, tab_ratios = st.tabs(["Sensitivity Drivers", "Engineered Ratios vs Median"])
+        tab_advice, tab_drivers, tab_ratios = st.tabs(
+            ["Actionable Recommendations", "Sensitivity Drivers", "Engineered Ratios vs Median"]
+        )
+        with tab_advice:
+            mode_label = (
+                "Rule-Based + LLM Rephrased"
+                if pred.get("advisory_mode") == "rule_based_llm_rephrased"
+                else "Rule-Based Advisory (Section 2.5)"
+            )
+            st.caption(
+                f"{mode_label} · Thresholds are grounded in Stage A training data; rules never invent advice."
+            )
+            recs = pred.get("recommendations", [])
+            triggered_recs = [r for r in recs if r["triggered"]]
+            if triggered_recs:
+                st.warning(pred.get("advisory_summary", ""))
+            else:
+                st.success(pred.get("advisory_summary", ""))
+
+            rule_rows = []
+            for r in recs:
+                obs = f"{r['metric_value']:.4f}" if r["metric_value"] is not None else "Imputed (N/A)"
+                rule_rows.append(
+                    {
+                        "Rule": str(r["rule_name"]),
+                        "Status": "Triggered" if r["triggered"] else "Within threshold",
+                        "Observed": obs,
+                        "Threshold": f"{r['threshold_value']:.4f}",
+                        "Recommendation": str(r["recommendation"]),
+                        "Threshold Source": str(r["threshold_source"]),
+                    }
+                )
+            st.dataframe(pd.DataFrame(rule_rows), width="stretch", hide_index=True)
+
         with tab_drivers:
             st.caption(
                 "How replacing each individual input with its training baseline shifts the calibrated closure probability."
@@ -631,6 +692,13 @@ def _render_batch_portfolio(client: DeadpoolApiClient, metadata: dict[str, Any])
     m4.metric("Peak Startup Risk", f"{summary['max_probability']:.1%}")
 
     scored_df = source_df.copy().reset_index(drop=True)
+    scored_df.insert(0, "Primary_Recommendation", [
+        next((r["recommendation"] for r in p.get("recommendations", []) if r["triggered"]), "Within healthy baselines")
+        for p in preds
+    ])
+    scored_df.insert(0, "Triggered_Rules", [
+        sum(1 for r in p.get("recommendations", []) if r["triggered"]) for p in preds
+    ])
     scored_df.insert(0, "Risk_Tier", [p["risk_tier"] for p in preds])
     scored_df.insert(0, "Flagged", [p["flagged"] for p in preds])
     scored_df.insert(0, "Closure_Probability", [p["closure_probability"] for p in preds])

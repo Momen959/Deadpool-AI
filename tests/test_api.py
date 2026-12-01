@@ -27,6 +27,7 @@ def test_health_and_metadata(client: TestClient):
     assert len(m_data["presets"]) == 4
     assert "Web3/Crypto" in m_data["categories"]["Domain"]
     assert "Funding_to_Burn" in m_data["training_medians"]
+    assert "burn_to_funding_high" in m_data["rule_thresholds"]
     assert len(m_data["feature_importances"]) > 10
 
 
@@ -61,6 +62,8 @@ def test_predict_ignores_excluded_timing_columns(client: TestClient):
     assert d_safe["company_name"] == "Timing Audit Check"
     assert d_safe["warnings"] == []
     assert len(d_safe["drivers"]) == 10
+    assert len(d_safe["recommendations"]) == 5
+    assert d_safe["advisory_mode"] == "rule_based"
     assert d_safe["flagged"] is True
 
     with_timing = {**base_payload, "Layoffs_2024_2025": 40, "Current_Headcount_2026": 5}
@@ -68,6 +71,7 @@ def test_predict_ignores_excluded_timing_columns(client: TestClient):
     assert resp_timing.status_code == 200
     d_timing = resp_timing.json()
     assert d_timing["closure_probability"] == d_safe["closure_probability"]
+    assert any(r["rule_id"] == "layoff_ratio_high" and r["triggered"] for r in d_timing["recommendations"])
     assert any("ignored" in w.lower() for w in d_timing["warnings"])
 
 

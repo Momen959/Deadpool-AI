@@ -17,6 +17,11 @@ import sklearn
 
 from deadpool.config import SRC_DIR, Settings, get_settings
 from deadpool.portable_model import PortableChampionPipeline
+from deadpool.recommendations import (
+    derive_training_thresholds,
+    evaluate_rule_based_recommendations,
+    rephrase_with_llm,
+)
 from deadpool.schemas import (
     BatchPredictionResponse,
     BatchSummary,
@@ -235,6 +240,8 @@ class DeadpoolModelService:
         raw_cats: dict[str, list[str]],
         mean_medians: np.ndarray,
         mean_caps: np.ndarray,
+        mean_means: np.ndarray,
+        mean_stds: np.ndarray,
         mean_imps: np.ndarray,
         ohe_names: list[str],
     ) -> None:
@@ -246,6 +253,13 @@ class DeadpoolModelService:
         }
         self.training_medians = {col: float(val) for col, val in zip(self.num_features, mean_medians)}
         self.winsorizer_caps = {col: float(val) for col, val in zip(self.num_features, mean_caps)}
+        self.training_means = {col: float(val) for col, val in zip(self.num_features, mean_means)}
+        self.training_stds = {col: float(val) for col, val in zip(self.num_features, mean_stds)}
+        self.rule_thresholds = derive_training_thresholds(
+            self.training_medians,
+            self.training_means,
+            self.training_stds,
+        )
 
         all_feature_names = self.num_features + ohe_names
         self.feature_importances = [
@@ -267,6 +281,8 @@ class DeadpoolModelService:
             raw_cats=portable.categories,
             mean_medians=np.mean(portable.num_medians, axis=0),
             mean_caps=np.mean(portable.num_caps, axis=0),
+            mean_means=np.mean(portable.num_mean, axis=0),
+            mean_stds=np.mean(portable.num_scale, axis=0),
             mean_imps=portable.feature_importances_,
             ohe_names=portable.ohe_feature_names,
         )
@@ -274,6 +290,8 @@ class DeadpoolModelService:
     def _extract_pipeline_metadata(self) -> None:
         fold_medians = []
         fold_caps = []
+        fold_means = []
+        fold_stds = []
         fold_imps = []
         raw_cats: dict[str, list[str]] = {}
         ohe_names: list[str] = []
@@ -284,6 +302,8 @@ class DeadpoolModelService:
             cat_pipe = prep.named_transformers_["cat"]
             fold_medians.append(np.asarray(num_pipe.named_steps["fill"].statistics_, dtype=float))
             fold_caps.append(np.asarray(num_pipe.named_steps["cap"].caps_, dtype=float))
+            fold_means.append(np.asarray(num_pipe.named_steps["scale"].mean_, dtype=float))
+            fold_stds.append(np.asarray(num_pipe.named_steps["scale"].scale_, dtype=float))
             fold_imps.append(np.asarray(cc.estimator.named_steps["model"].feature_importances_, dtype=float))
 
             if idx == 0:
@@ -295,6 +315,8 @@ class DeadpoolModelService:
             raw_cats=raw_cats,
             mean_medians=np.mean(fold_medians, axis=0),
             mean_caps=np.mean(fold_caps, axis=0),
+            mean_means=np.mean(fold_means, axis=0),
+            mean_stds=np.mean(fold_stds, axis=0),
             mean_imps=np.mean(fold_imps, axis=0),
             ohe_names=ohe_names,
         )
@@ -334,6 +356,7 @@ class DeadpoolModelService:
             categories=self.categories,
             training_medians={k: round(v, 4) for k, v in self.training_medians.items()},
             winsorizer_caps={k: round(v, 4) for k, v in self.winsorizer_caps.items()},
+            rule_thresholds=self.rule_thresholds,
             feature_importances=self.feature_importances,
             presets=SAMPLE_PRESETS,
         )
@@ -493,6 +516,21 @@ class DeadpoolModelService:
     ) -> PredictionResponse:
         tier = _classify_tier(prob, self.threshold)
         base_rate = self.settings.dataset_base_closure_rate
+        recommendations, advisory_summary = evaluate_rule_based_recommendations(
+            item=item,
+            engineered=engineered,
+            rule_thresholds=self.rule_thresholds,
+        )
+        advisory_mode = "rule_based"
+        if item.rephrase_with_llm:
+            triggered = [r for r in recommendations if r.triggered]
+            advisory_summary, advisory_mode = rephrase_with_llm(
+                closure_probability=prob,
+                risk_tier=tier,
+                triggered_items=triggered,
+                fallback_summary=advisory_summary,
+            )
+
         return PredictionResponse(
             company_name=item.company_name,
             closure_probability=round(prob, 6),
@@ -505,6 +543,9 @@ class DeadpoolModelService:
             calibration_method=self.calibration_method,
             engineered_features=engineered,
             drivers=drivers,
+            recommendations=recommendations,
+            advisory_summary=advisory_summary,
+            advisory_mode=advisory_mode,
             warnings=warnings,
         )
 

@@ -127,6 +127,7 @@ def test_local_model_client_and_standalone_app(monkeypatch: pytest.MonkeyPatch):
     assert batch["summary"]["total"] == 1
 
     monkeypatch.delenv("DEADPOOL_API_URL", raising=False)
+    monkeypatch.setenv("DEADPOOL_LOCAL_PROBE_URL", "http://127.0.0.1:59998")
     at = AppTest.from_file(APP_PATH, default_timeout=25)
     at.run()
     assert not at.exception

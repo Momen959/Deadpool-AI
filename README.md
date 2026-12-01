@@ -14,7 +14,8 @@ deadpool/
 │   ├── reports/                # Stage A CSV tables (CV, tuning, timing test, leakage audit, comparison)
 │   └── archive/                # Original stageA_outputs.zip backup
 ├── notebooks/
-│   └── Benchmark Notebook.ipynb
+│   ├── Benchmark Notebook.ipynb
+│   └── StageB_Recommendations_And_Inference.ipynb
 ├── scripts/
 │   ├── export_portable_model.py # Exports champion_pipeline.joblib to version-agnostic .npz + .json
 │   └── run_app.py              # Single-command launcher for FastAPI + Streamlit
@@ -25,12 +26,14 @@ deadpool/
 │       ├── config.py           # Environment & path configuration
 │       ├── model_service.py    # Model loading, driver sensitivity, batch inference
 │       ├── portable_model.py   # Pure-NumPy evaluator for the Stage A calibrated RF ensemble
+│       ├── recommendations.py  # Section 2.5 rule-based advisory engine & optional LLM rephraser
 │       ├── schemas.py          # Pydantic request/response contracts
 │       └── ui_client.py        # FastAPI HTTP client & embedded fallback for Streamlit Cloud
 └── tests/
     ├── test_api.py
     ├── test_e2e_live.py
     ├── test_features.py
+    ├── test_recommendations.py
     └── test_streamlit.py
 ```
 
