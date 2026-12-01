@@ -61,9 +61,12 @@ def test_optional_layoff_rule_triggers_without_changing_ml_probability():
 def test_llm_rephraser_falls_back_cleanly_without_keys(monkeypatch: pytest.MonkeyPatch):
     for key in (
         "OPENROUTER_API_KEY",
+        "OPENROUTER_TOKEN",
         "GROQ_API_KEY",
+        "GROQ_TOKEN",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
+        "GEMINI_TOKEN",
         "HF_TOKEN",
         "HUGGINGFACEHUB_API_TOKEN",
         "DEADPOOL_HF_TOKEN",

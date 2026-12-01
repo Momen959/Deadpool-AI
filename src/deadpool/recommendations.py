@@ -28,7 +28,7 @@ LLM_PROVIDERS: dict[str, dict[str, Any]] = {
     "openrouter": {
         "label": "OpenRouter (Free open-weight models)",
         "base_url": "https://openrouter.ai/api/v1",
-        "env_keys": ("OPENROUTER_API_KEY",),
+        "env_keys": ("OPENROUTER_API_KEY", "OPENROUTER_TOKEN"),
         "requires_key": True,
         "default_model": "openrouter/free",
         "models": [
@@ -42,10 +42,11 @@ LLM_PROVIDERS: dict[str, dict[str, Any]] = {
     "groq": {
         "label": "Groq (Free fast open-weight tier)",
         "base_url": "https://api.groq.com/openai/v1",
-        "env_keys": ("GROQ_API_KEY",),
+        "env_keys": ("GROQ_API_KEY", "GROQ_TOKEN"),
         "requires_key": True,
-        "default_model": "openai/gpt-oss-20b",
+        "default_model": "qwen/qwen3.8-27b",
         "models": [
+            "qwen/qwen3.8-27b",
             "openai/gpt-oss-20b",
             "openai/gpt-oss-120b",
         ],
@@ -53,7 +54,7 @@ LLM_PROVIDERS: dict[str, dict[str, Any]] = {
     "gemini": {
         "label": "Google AI Studio (Free tier)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "env_keys": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        "env_keys": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_TOKEN"),
         "requires_key": True,
         "default_model": "gemini-4-hydrogen",
         "models": [
@@ -351,22 +352,26 @@ def rephrase_with_llm(
         headers["X-Title"] = "Deadpool AI"
 
     note: str | None = None
+    body: dict[str, Any] = {
+        "model": model,
+        "temperature": 0.2,
+        "max_tokens": 1024,
+        "messages": [
+            {
+                "role": "system",
+                "content": "You rephrase pre-validated financial risk advice accurately without inventing guidance.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+    }
+    if provider_id == "groq" and "gpt-oss" in model:
+        body["reasoning_effort"] = "low"
+
     try:
         resp = httpx.post(
             f"{base_url}/chat/completions",
             headers=headers,
-            json={
-                "model": model,
-                "temperature": 0.2,
-                "max_tokens": 220,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "You rephrase pre-validated financial risk advice accurately without inventing guidance.",
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-            },
+            json=body,
             timeout=18.0,
         )
         if resp.is_success:

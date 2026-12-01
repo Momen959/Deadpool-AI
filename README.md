@@ -79,7 +79,7 @@ Or run them separately:
 Section 2.5 recommendations are always evaluated deterministically from Stage A training thresholds. To optionally rephrase validated findings with free open-weight/free-tier AI APIs, add one of the following keys to `.env` (git-ignored) or Streamlit Cloud **App settings → Secrets**:
 
 - **OpenRouter (no credit card, default `openrouter/free` & `:free` models):** `OPENROUTER_API_KEY="sk-or-..."`
-- **Groq (free fast tier, `openai/gpt-oss-20b`):** `GROQ_API_KEY="gsk_..."`
+- **Groq (free fast tier, `qwen/qwen3.8-27b` & `openai/gpt-oss-20b`):** `GROQ_API_KEY="gsk_..."` (or `GROQ_TOKEN="gsk_..."`)
 - **Google AI Studio (free tier):** `GEMINI_API_KEY="AIza..."`
 - **Hugging Face Inference Router:** `HF_TOKEN="hf_..."`
 - **Local Ollama (offline, no key):** select `Local Ollama` in the UI with Ollama running on `http://localhost:11434`
