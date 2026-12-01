@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import io
 from contextlib import asynccontextmanager
-from typing import Any
 
-import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import ValidationError
 
-from deadpool.model_service import SAFE_INPUT_COLUMNS, DeadpoolModelService
+from deadpool.model_service import CsvInputError, DeadpoolModelService, parse_csv_upload
 from deadpool.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
@@ -89,57 +85,11 @@ def create_app(service: DeadpoolModelService | None = None) -> FastAPI:
     @app.post("/predict/csv", response_model=BatchPredictionResponse, tags=["inference"])
     async def predict_csv(request: Request, file: UploadFile = File(...)) -> BatchPredictionResponse:
         svc = _get_service(request)
-        if not file.filename or not file.filename.lower().endswith(".csv"):
-            raise HTTPException(status_code=400, detail="Please upload a valid .csv file.")
-
         raw_bytes = await file.read()
-        if not raw_bytes.strip():
-            raise HTTPException(status_code=400, detail="Uploaded CSV file is empty.")
-
         try:
-            df = pd.read_csv(io.BytesIO(raw_bytes))
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Could not parse CSV: {exc}") from exc
-
-        if df.empty:
-            raise HTTPException(status_code=400, detail="Uploaded CSV has no rows.")
-
-        missing_cols = [col for col in SAFE_INPUT_COLUMNS if col != "AI_Adoption_Level" and col not in df.columns]
-        if missing_cols:
-            raise HTTPException(
-                status_code=422,
-                detail=f"CSV is missing required columns: {', '.join(missing_cols)}",
-            )
-
-        if "AI_Adoption_Level" in df.columns:
-            df["AI_Adoption_Level"] = df["AI_Adoption_Level"].fillna("Unknown")
-
-        items: list[StartupInput] = []
-        row_errors: list[str] = []
-        records: list[dict[str, Any]] = df.where(pd.notnull(df), None).to_dict(orient="records")
-        if len(records) > 2000:
-            raise HTTPException(
-                status_code=422,
-                detail=f"CSV contains {len(records)} rows; maximum supported per request is 2000.",
-            )
-
-        for idx, rec in enumerate(records, start=1):
-            if rec.get("AI_Adoption_Level") is None:
-                rec["AI_Adoption_Level"] = "Unknown"
-            if rec.get("company_name") is None and rec.get("Company_ID") is not None:
-                rec["company_name"] = str(rec["Company_ID"])
-            try:
-                items.append(StartupInput.model_validate(rec))
-            except ValidationError as exc:
-                first_err = exc.errors()[0]
-                loc = ".".join(str(x) for x in first_err.get("loc", []))
-                row_errors.append(f"Row {idx} ({loc}): {first_err.get('msg')}")
-                if len(row_errors) >= 5:
-                    break
-
-        if row_errors:
-            raise HTTPException(status_code=422, detail={"validation_errors": row_errors})
-
+            items = parse_csv_upload(raw_bytes, file.filename)
+        except CsvInputError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         return svc.predict_batch(items, include_drivers=False)
 
     return app

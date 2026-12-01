@@ -1,4 +1,4 @@
-"""HTTP client helpers connecting the Streamlit UI to the Deadpool AI FastAPI service."""
+"""Client adapters connecting Streamlit to either FastAPI or the embedded model service."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _handle_response(response: httpx.Response) -> dict[str, Any]:
 
 
 class DeadpoolApiClient:
-    """Thin synchronous client for Deadpool AI REST endpoints."""
+    """Synchronous HTTP client for Deadpool AI REST endpoints."""
 
     def __init__(self, base_url: str, timeout: float = 20.0) -> None:
         self.base_url = base_url.rstrip("/")
@@ -70,3 +70,50 @@ class DeadpoolApiClient:
         except httpx.RequestError as exc:
             raise ApiClientError(f"Could not reach API at {self.base_url}: {exc}") from exc
         return _handle_response(resp)
+
+
+class LocalModelClient:
+    """In-process adapter matching DeadpoolApiClient for standalone Streamlit Cloud deploys."""
+
+    def __init__(self, service: Any | None = None) -> None:
+        from deadpool.model_service import DeadpoolModelService
+
+        self.service = service or DeadpoolModelService()
+
+    def health(self) -> dict[str, Any]:
+        svc = self.service
+        return {
+            "status": "ok",
+            "champion_model": svc.champion_name,
+            "calibration_method": svc.calibration_method,
+            "threshold": svc.threshold,
+            "precision_floor": svc.precision_floor,
+            "base_closure_rate": svc.settings.dataset_base_closure_rate,
+            "sklearn_version": svc.sklearn_version(),
+        }
+
+    def metadata(self) -> dict[str, Any]:
+        return self.service.get_metadata().model_dump()
+
+    def benchmarks(self) -> dict[str, Any]:
+        return self.service.benchmarks.model_dump()
+
+    def predict(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from deadpool.schemas import StartupInput
+
+        return self.service.predict_one(StartupInput.model_validate(payload)).model_dump()
+
+    def predict_batch(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        from deadpool.schemas import StartupInput
+
+        parsed = [StartupInput.model_validate(item) for item in items]
+        return self.service.predict_batch(parsed, include_drivers=False).model_dump()
+
+    def predict_csv(self, filename: str, file_bytes: bytes) -> dict[str, Any]:
+        from deadpool.model_service import CsvInputError, parse_csv_upload
+
+        try:
+            items = parse_csv_upload(file_bytes, filename)
+        except CsvInputError as exc:
+            raise ApiClientError(f"CSV error ({exc.status_code}): {exc.detail}") from exc
+        return self.service.predict_batch(items, include_drivers=False).model_dump()

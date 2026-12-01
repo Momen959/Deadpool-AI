@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 import uvicorn
 
 from deadpool.api import app as fastapi_app
-from deadpool.ui_client import ApiClientError, DeadpoolApiClient
+from deadpool.ui_client import ApiClientError, DeadpoolApiClient, LocalModelClient
 
 APP_PATH = str(pathlib.Path(__file__).resolve().parents[1] / "app.py")
 
@@ -106,3 +106,28 @@ def test_streamlit_handles_offline_api(monkeypatch: pytest.MonkeyPatch):
     at.run()
     assert not at.exception
     assert len(at.warning) >= 1 or len(at.sidebar.error) >= 1
+
+
+def test_local_model_client_and_standalone_app(monkeypatch: pytest.MonkeyPatch):
+    local = LocalModelClient()
+    assert local.health()["status"] == "ok"
+    meta = local.metadata()
+    assert len(meta["presets"]) == 4
+    assert len(local.benchmarks()["cv_benchmark"]) == 6
+    pred = local.predict(meta["presets"][0]["payload"])
+    assert pred["risk_tier"] == "Low"
+
+    csv_bytes = (
+        "company_name,Domain,Founding_Year,Funding_Stage,Total_Funding_USD_Millions,"
+        "Revenue_ARR_Millions,Monthly_Burn_Rate_Millions,Runway_Months_2024,Peak_Headcount_2023,"
+        "Investor_Tier,AI_Adoption_Level\n"
+        'Alpha,FinTech,2019,Series B,45.0,18.0,1.2,24.0,110,"Tier 1 (e.g. Sequoia, a16z)",High\n'
+    ).encode("utf-8")
+    batch = local.predict_csv("portfolio.csv", csv_bytes)
+    assert batch["summary"]["total"] == 1
+
+    monkeypatch.delenv("DEADPOOL_API_URL", raising=False)
+    at = AppTest.from_file(APP_PATH, default_timeout=25)
+    at.run()
+    assert not at.exception
+    assert any("Standalone model ready" in md.value for md in at.sidebar.markdown)

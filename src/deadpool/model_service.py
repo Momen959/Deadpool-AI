@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import math
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+from pydantic import ValidationError
 import sklearn
 
 from deadpool.config import SRC_DIR, Settings, get_settings
@@ -468,3 +470,60 @@ class DeadpoolModelService:
     @staticmethod
     def sklearn_version() -> str:
         return sklearn.__version__
+
+
+class CsvInputError(ValueError):
+    """Validation error raised when parsing uploaded CSV portfolios."""
+
+    def __init__(self, status_code: int, detail: Any) -> None:
+        super().__init__(str(detail))
+        self.status_code = status_code
+        self.detail = detail
+
+
+def parse_csv_upload(raw_bytes: bytes, filename: str | None) -> list[StartupInput]:
+    """Validate an uploaded CSV file and return parsed StartupInput records."""
+    if not filename or not filename.lower().endswith(".csv"):
+        raise CsvInputError(400, "Please upload a valid .csv file.")
+    if not raw_bytes.strip():
+        raise CsvInputError(400, "Uploaded CSV file is empty.")
+
+    try:
+        df = pd.read_csv(io.BytesIO(raw_bytes))
+    except Exception as exc:
+        raise CsvInputError(400, f"Could not parse CSV: {exc}") from exc
+
+    if df.empty:
+        raise CsvInputError(400, "Uploaded CSV has no rows.")
+
+    missing_cols = [col for col in SAFE_INPUT_COLUMNS if col != "AI_Adoption_Level" and col not in df.columns]
+    if missing_cols:
+        raise CsvInputError(422, f"CSV is missing required columns: {', '.join(missing_cols)}")
+
+    if "AI_Adoption_Level" in df.columns:
+        df["AI_Adoption_Level"] = df["AI_Adoption_Level"].fillna("Unknown")
+
+    records: list[dict[str, Any]] = df.where(pd.notnull(df), None).to_dict(orient="records")
+    if len(records) > 2000:
+        raise CsvInputError(422, f"CSV contains {len(records)} rows; maximum supported per request is 2000.")
+
+    items: list[StartupInput] = []
+    row_errors: list[str] = []
+    for idx, rec in enumerate(records, start=1):
+        if rec.get("AI_Adoption_Level") is None:
+            rec["AI_Adoption_Level"] = "Unknown"
+        if rec.get("company_name") is None and rec.get("Company_ID") is not None:
+            rec["company_name"] = str(rec["Company_ID"])
+        try:
+            items.append(StartupInput.model_validate(rec))
+        except ValidationError as exc:
+            first_err = exc.errors()[0]
+            loc = ".".join(str(x) for x in first_err.get("loc", []))
+            row_errors.append(f"Row {idx} ({loc}): {first_err.get('msg')}")
+            if len(row_errors) >= 5:
+                break
+
+    if row_errors:
+        raise CsvInputError(422, {"validation_errors": row_errors})
+
+    return items

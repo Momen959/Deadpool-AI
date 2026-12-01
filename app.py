@@ -5,13 +5,19 @@ from __future__ import annotations
 import html
 import io
 import os
+from pathlib import Path
+import sys
 from typing import Any
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-from deadpool.ui_client import ApiClientError, DeadpoolApiClient
+SRC_DIR = Path(__file__).resolve().parent / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from deadpool.ui_client import ApiClientError, DeadpoolApiClient, LocalModelClient  # noqa: E402
 
 st.set_page_config(
     page_title="Deadpool AI · Closure Early Warning",
@@ -185,18 +191,32 @@ RATIO_LABELS = {
 }
 
 
-def _default_api_url() -> str:
-    return os.getenv("DEADPOOL_API_URL", "http://127.0.0.1:8000")
+def _configured_api_url() -> str:
+    env_url = os.getenv("DEADPOOL_API_URL", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    try:
+        sec_url = str(st.secrets.get("DEADPOOL_API_URL", "")).strip()
+        if sec_url:
+            return sec_url.rstrip("/")
+    except Exception:
+        pass
+    return ""
+
+
+@st.cache_resource(show_spinner="Loading Stage A model pipeline...")
+def _get_local_client() -> LocalModelClient:
+    return LocalModelClient()
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def fetch_metadata(api_url: str) -> dict[str, Any]:
-    return DeadpoolApiClient(api_url).metadata()
+def fetch_metadata(mode_key: str, _client: Any) -> dict[str, Any]:
+    return _client.metadata()
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def fetch_benchmarks(api_url: str) -> dict[str, Any]:
-    return DeadpoolApiClient(api_url).benchmarks()
+def fetch_benchmarks(mode_key: str, _client: Any) -> dict[str, Any]:
+    return _client.benchmarks()
 
 
 def _apply_preset_to_state(preset_payload: dict[str, Any]) -> None:
@@ -235,7 +255,7 @@ def _current_form_payload() -> dict[str, Any]:
     }
 
 
-def _render_sidebar(api_url_init: str) -> tuple[str, str, dict[str, Any] | None]:
+def _render_sidebar(api_url_init: str) -> tuple[str, str, Any | None, dict[str, Any] | None]:
     with st.sidebar:
         st.markdown("### Deadpool AI")
         st.caption("Early-warning startup closure risk platform (Phase 2 · Stage A Champion)")
@@ -247,32 +267,54 @@ def _render_sidebar(api_url_init: str) -> tuple[str, str, dict[str, Any] | None]
         )
 
         st.divider()
-        api_url = st.text_input("FastAPI endpoint", value=api_url_init, key="api_url_input").strip().rstrip("/")
-        health_info: dict[str, Any] | None = None
-        try:
-            health_info = DeadpoolApiClient(api_url, timeout=4.0).health()
-            st.markdown(
-                '<span class="dp-badge dp-badge-ok">API connected</span>',
-                unsafe_allow_html=True,
+        api_url = (
+            st.text_input(
+                "FastAPI endpoint (optional)",
+                value=api_url_init,
+                key="api_url_input",
+                placeholder="Leave blank for standalone embedded mode",
             )
+            .strip()
+            .rstrip("/")
+        )
+        client: Any | None = None
+        health_info: dict[str, Any] | None = None
+        badge_label = "API connected"
+
+        if api_url:
+            try:
+                client = DeadpoolApiClient(api_url, timeout=4.0)
+                health_info = client.health()
+            except ApiClientError as exc:
+                st.markdown('<span class="dp-badge dp-badge-err">API offline</span>', unsafe_allow_html=True)
+                st.error(str(exc))
+                st.code(".venv\\Scripts\\python.exe -m uvicorn deadpool.api:app --port 8000", language="powershell")
+                client = None
+        else:
+            # Prefer a running local FastAPI backend if present; otherwise run embedded for Streamlit Cloud.
+            try:
+                local_api = DeadpoolApiClient("http://127.0.0.1:8000", timeout=1.0)
+                health_info = local_api.health()
+                client = local_api
+                api_url = "http://127.0.0.1:8000"
+            except ApiClientError:
+                client = _get_local_client()
+                health_info = client.health()
+                badge_label = "Standalone model ready"
+
+        if health_info is not None:
+            st.markdown(f'<span class="dp-badge dp-badge-ok">{badge_label}</span>', unsafe_allow_html=True)
             st.caption(
                 f"Model: {health_info['champion_model']} ({health_info['calibration_method']})  \n"
                 f"Alert threshold: {health_info['threshold']:.3f} · Precision floor: {health_info['precision_floor']:.0%}"
             )
-        except ApiClientError as exc:
-            st.markdown(
-                '<span class="dp-badge dp-badge-err">API offline</span>',
-                unsafe_allow_html=True,
-            )
-            st.error(str(exc))
-            st.code(".venv\\Scripts\\python.exe -m uvicorn deadpool.api:app --port 8000", language="powershell")
 
         st.divider()
         st.caption(
             "Timing-safe mode: 2024–2025 layoffs and 2026 headcount are excluded so predictions "
             "reflect early financial risk rather than post-closure symptoms."
         )
-    return workspace, api_url, health_info
+    return workspace, api_url or "embedded", client, health_info
 
 
 def _format_driver_val(val: Any) -> str:
@@ -750,15 +792,14 @@ def _render_benchmarks(benchmarks: dict[str, Any], metadata: dict[str, Any]) -> 
 
 
 def main() -> None:
-    workspace, api_url, health_info = _render_sidebar(_default_api_url())
-    if health_info is None:
+    workspace, mode_key, client, health_info = _render_sidebar(_configured_api_url())
+    if health_info is None or client is None:
         st.warning("Connect the FastAPI backend to score startups and inspect Stage A benchmarks.")
         return
 
-    client = DeadpoolApiClient(api_url)
     try:
-        metadata = fetch_metadata(api_url)
-        benchmarks = fetch_benchmarks(api_url)
+        metadata = fetch_metadata(mode_key, client)
+        benchmarks = fetch_benchmarks(mode_key, client)
     except ApiClientError as exc:
         st.error(f"Failed loading metadata from API: {exc}")
         return
