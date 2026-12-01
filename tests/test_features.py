@@ -59,3 +59,22 @@ def test_winsorizer_caps_outliers_from_training_fit_only():
     transformed = win.transform(np.array([[10.0], [500.0]]))
     assert transformed[0, 0] == 10.0
     assert np.isclose(transformed[1, 0], 99.0)
+
+
+def test_portable_model_matches_sklearn_joblib_within_epsilon():
+    import joblib
+    import sklearn
+    from deadpool.config import get_settings
+    from deadpool.model_service import SAMPLE_PRESETS
+    from deadpool.portable_model import PortableChampionPipeline
+
+    settings = get_settings()
+    portable = PortableChampionPipeline.load(settings.portable_npz_path, settings.portable_json_path)
+    df = pd.DataFrame([p["payload"] for p in SAMPLE_PRESETS])
+    p_port = portable.predict_proba(df)[:, 1]
+    assert np.all((p_port >= 0.0) & (p_port <= 1.0))
+
+    if sklearn.__version__.startswith("1.6.") and settings.champion_pipeline_path.exists():
+        sk_pipe = joblib.load(settings.champion_pipeline_path)
+        p_sk = sk_pipe.predict_proba(df)[:, 1]
+        assert np.max(np.abs(p_sk - p_port)) < 1e-12

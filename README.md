@@ -7,33 +7,36 @@ FastAPI inference service and Streamlit frontend built around the Phase 2, Stage
 ```text
 deadpool/
 ├── app.py                      # Streamlit frontend (Risk Screener, Batch Portfolio, Benchmark & Audit)
-├── pyproject.toml              # Package metadata, runtime pins (scikit-learn==1.6.1), pytest config
-├── requirements.txt            # Pinned dependencies matching Stage A artifacts
+├── pyproject.toml              # Package metadata, Python 3.11–3.14 support, pytest config
+├── requirements.txt            # Runtime dependencies (prebuilt wheels across Python 3.11–3.14)
 ├── artifacts/
-│   ├── models/                 # Champion pipeline, config, and 6 benchmark .joblib files
+│   ├── models/                 # Portable NumPy/JSON champion bundle, .joblib pipeline, config & benchmarks
 │   ├── reports/                # Stage A CSV tables (CV, tuning, timing test, leakage audit, comparison)
 │   └── archive/                # Original stageA_outputs.zip backup
 ├── notebooks/
 │   └── Benchmark Notebook.ipynb
 ├── scripts/
+│   ├── export_portable_model.py # Exports champion_pipeline.joblib to version-agnostic .npz + .json
 │   └── run_app.py              # Single-command launcher for FastAPI + Streamlit
 ├── src/
-│   ├── deadpool_features.py    # Stage A custom transformer & Winsorizer (importable for unpickling)
+│   ├── deadpool_features.py    # Stage A custom transformer & Winsorizer
 │   └── deadpool/
 │       ├── api.py              # FastAPI REST endpoints
 │       ├── config.py           # Environment & path configuration
 │       ├── model_service.py    # Model loading, driver sensitivity, batch inference
+│       ├── portable_model.py   # Pure-NumPy evaluator for the Stage A calibrated RF ensemble
 │       ├── schemas.py          # Pydantic request/response contracts
-│       └── ui_client.py        # Synchronous HTTP client used by Streamlit
+│       └── ui_client.py        # FastAPI HTTP client & embedded fallback for Streamlit Cloud
 └── tests/
-    ├── test_features.py
     ├── test_api.py
+    ├── test_e2e_live.py
+    ├── test_features.py
     └── test_streamlit.py
 ```
 
 ## Setup
 
-The serialized Stage A `.joblib` models were exported on `scikit-learn==1.6.1`. Use Python `3.11`–`3.13` with `scikit-learn==1.6.1`:
+Runtime inference uses the version-agnostic `champion_portable.npz` + `champion_portable.json` bundle (numerically equivalent to `champion_pipeline.joblib` within `1e-13`), so Python `3.11`–`3.14` works with prebuilt `scikit-learn` wheels. (Set `DEADPOOL_USE_JOBLIB=1` under `scikit-learn==1.6.1` if you want to load the raw pickle directly.)
 
 ```powershell
 uv venv --python 3.13 .venv

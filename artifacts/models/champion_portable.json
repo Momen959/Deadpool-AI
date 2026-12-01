@@ -1,0 +1,92 @@
+{
+  "champion": "Random Forest",
+  "calibration": "isotonic",
+  "threshold": 0.21007448722771463,
+  "precision_floor": 0.3,
+  "num_features": [
+    "Total_Funding_USD_Millions",
+    "Revenue_ARR_Millions",
+    "Monthly_Burn_Rate_Millions",
+    "Runway_Months_2024",
+    "Peak_Headcount_2023",
+    "Funding_Efficiency",
+    "Funding_to_Burn",
+    "Burn_Funding_Ratio",
+    "Revenue_to_Burn",
+    "Revenue_per_Employee",
+    "Funding_per_Employee",
+    "Burn_per_Employee",
+    "Company_Age"
+  ],
+  "cat_features": [
+    "Funding_Stage",
+    "Investor_Tier",
+    "Domain",
+    "AI_Adoption_Level"
+  ],
+  "categories": {
+    "Funding_Stage": [
+      "Post-IPO",
+      "Pre-IPO",
+      "Seed",
+      "Series A",
+      "Series B",
+      "Series C+"
+    ],
+    "Investor_Tier": [
+      "Bootstrapped",
+      "Corporate VC (e.g. Google Ventures)",
+      "Tier 1 (e.g. Sequoia, a16z)",
+      "Tier 2 (Mid-size VC)",
+      "Tier 3 (Angel/Seed)"
+    ],
+    "Domain": [
+      "Autonomous Vehicles",
+      "ClimateTech",
+      "Cybersecurity",
+      "EdTech",
+      "FinTech",
+      "Generative AI",
+      "HealthTech",
+      "Robotics",
+      "SpaceTech",
+      "Web3/Crypto"
+    ],
+    "AI_Adoption_Level": [
+      "High",
+      "Low",
+      "Medium",
+      "Unknown"
+    ]
+  },
+  "ohe_feature_names": [
+    "Funding_Stage_Post-IPO",
+    "Funding_Stage_Pre-IPO",
+    "Funding_Stage_Seed",
+    "Funding_Stage_Series A",
+    "Funding_Stage_Series B",
+    "Funding_Stage_Series C+",
+    "Investor_Tier_Bootstrapped",
+    "Investor_Tier_Corporate VC (e.g. Google Ventures)",
+    "Investor_Tier_Tier 1 (e.g. Sequoia, a16z)",
+    "Investor_Tier_Tier 2 (Mid-size VC)",
+    "Investor_Tier_Tier 3 (Angel/Seed)",
+    "Domain_Autonomous Vehicles",
+    "Domain_ClimateTech",
+    "Domain_Cybersecurity",
+    "Domain_EdTech",
+    "Domain_FinTech",
+    "Domain_Generative AI",
+    "Domain_HealthTech",
+    "Domain_Robotics",
+    "Domain_SpaceTech",
+    "Domain_Web3/Crypto",
+    "AI_Adoption_Level_High",
+    "AI_Adoption_Level_Low",
+    "AI_Adoption_Level_Medium",
+    "AI_Adoption_Level_Unknown"
+  ],
+  "n_folds": 5,
+  "n_trees_per_fold": 300,
+  "max_depth": 10
+}

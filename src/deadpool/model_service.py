@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from pydantic import ValidationError
 import sklearn
 
 from deadpool.config import SRC_DIR, Settings, get_settings
+from deadpool.portable_model import PortableChampionPipeline
 from deadpool.schemas import (
     BatchPredictionResponse,
     BatchSummary,
@@ -185,12 +187,29 @@ class DeadpoolModelService:
         self._load_artifacts()
 
     def _load_artifacts(self) -> None:
+        use_joblib = os.getenv("DEADPOOL_USE_JOBLIB", "").strip() == "1"
+        has_portable = (
+            self.settings.portable_npz_path.exists()
+            and self.settings.portable_json_path.exists()
+        )
+        if has_portable and not use_joblib:
+            portable = PortableChampionPipeline.load(
+                self.settings.portable_npz_path,
+                self.settings.portable_json_path,
+            )
+            self.pipeline = portable
+            self.config = portable.metadata
+            self._init_common_config()
+            self._extract_portable_metadata(portable)
+            self.benchmarks = self._load_benchmarks()
+            return
+
         if not self.settings.champion_config_path.exists():
             raise FileNotFoundError(f"Champion config not found: {self.settings.champion_config_path}")
         if not self.settings.champion_pipeline_path.exists():
             raise FileNotFoundError(f"Champion pipeline not found: {self.settings.champion_pipeline_path}")
 
-        self.config: dict[str, Any] = joblib.load(self.settings.champion_config_path)
+        self.config = joblib.load(self.settings.champion_config_path)
         self.pipeline = joblib.load(self.settings.champion_pipeline_path)
 
         # Avoid thread-pool overhead on small real-time inference calls.
@@ -199,21 +218,64 @@ class DeadpoolModelService:
             if hasattr(model, "n_jobs"):
                 model.n_jobs = 1
 
-        self.champion_name: str = str(self.config["champion"])
-        self.calibration_method: str = str(self.config["calibration"])
-        self.threshold: float = float(self.config["threshold"])
-        self.precision_floor: float = float(self.config["precision_floor"])
-        self.num_features: list[str] = list(self.config["num_features"])
-        self.cat_features: list[str] = list(self.config["cat_features"])
-
+        self._init_common_config()
         self._extract_pipeline_metadata()
         self.benchmarks = self._load_benchmarks()
+
+    def _init_common_config(self) -> None:
+        self.champion_name = str(self.config["champion"])
+        self.calibration_method = str(self.config["calibration"])
+        self.threshold = float(self.config["threshold"])
+        self.precision_floor = float(self.config["precision_floor"])
+        self.num_features = list(self.config["num_features"])
+        self.cat_features = list(self.config["cat_features"])
+
+    def _finalize_metadata(
+        self,
+        raw_cats: dict[str, list[str]],
+        mean_medians: np.ndarray,
+        mean_caps: np.ndarray,
+        mean_imps: np.ndarray,
+        ohe_names: list[str],
+    ) -> None:
+        self.categories = {
+            "Domain": _order_categories(raw_cats["Domain"]),
+            "Funding_Stage": _order_categories(raw_cats["Funding_Stage"], STAGE_ORDER),
+            "Investor_Tier": _order_categories(raw_cats["Investor_Tier"], TIER_ORDER),
+            "AI_Adoption_Level": _order_categories(raw_cats["AI_Adoption_Level"], AI_ORDER),
+        }
+        self.training_medians = {col: float(val) for col, val in zip(self.num_features, mean_medians)}
+        self.winsorizer_caps = {col: float(val) for col, val in zip(self.num_features, mean_caps)}
+
+        all_feature_names = self.num_features + ohe_names
+        self.feature_importances = [
+            {"feature": name, "importance": round(float(imp), 6)}
+            for name, imp in sorted(zip(all_feature_names, mean_imps), key=lambda item: item[1], reverse=True)
+        ]
+
+        self.numeric_baselines = {
+            "Founding_Year": round(2026 - self.training_medians["Company_Age"]),
+            "Total_Funding_USD_Millions": round(self.training_medians["Total_Funding_USD_Millions"], 4),
+            "Revenue_ARR_Millions": round(self.training_medians["Revenue_ARR_Millions"], 4),
+            "Monthly_Burn_Rate_Millions": round(self.training_medians["Monthly_Burn_Rate_Millions"], 4),
+            "Runway_Months_2024": round(self.training_medians["Runway_Months_2024"], 4),
+            "Peak_Headcount_2023": round(self.training_medians["Peak_Headcount_2023"]),
+        }
+
+    def _extract_portable_metadata(self, portable: PortableChampionPipeline) -> None:
+        self._finalize_metadata(
+            raw_cats=portable.categories,
+            mean_medians=np.mean(portable.num_medians, axis=0),
+            mean_caps=np.mean(portable.num_caps, axis=0),
+            mean_imps=portable.feature_importances_,
+            ohe_names=portable.ohe_feature_names,
+        )
 
     def _extract_pipeline_metadata(self) -> None:
         fold_medians = []
         fold_caps = []
         fold_imps = []
-        ohe_cats: dict[str, list[str]] = {}
+        raw_cats: dict[str, list[str]] = {}
         ohe_names: list[str] = []
 
         for idx, cc in enumerate(self.pipeline.calibrated_classifiers_):
@@ -228,35 +290,14 @@ class DeadpoolModelService:
                 ohe = cat_pipe.named_steps["onehot"]
                 ohe_names = [str(x) for x in ohe.get_feature_names_out(self.cat_features)]
                 raw_cats = {col: [str(v) for v in cats] for col, cats in zip(self.cat_features, ohe.categories_)}
-                ohe_cats = {
-                    "Domain": _order_categories(raw_cats["Domain"]),
-                    "Funding_Stage": _order_categories(raw_cats["Funding_Stage"], STAGE_ORDER),
-                    "Investor_Tier": _order_categories(raw_cats["Investor_Tier"], TIER_ORDER),
-                    "AI_Adoption_Level": _order_categories(raw_cats["AI_Adoption_Level"], AI_ORDER),
-                }
 
-        mean_medians = np.mean(fold_medians, axis=0)
-        mean_caps = np.mean(fold_caps, axis=0)
-        mean_imps = np.mean(fold_imps, axis=0)
-
-        self.categories = ohe_cats
-        self.training_medians = {col: float(val) for col, val in zip(self.num_features, mean_medians)}
-        self.winsorizer_caps = {col: float(val) for col, val in zip(self.num_features, mean_caps)}
-
-        all_feature_names = self.num_features + ohe_names
-        self.feature_importances = [
-            {"feature": name, "importance": round(float(imp), 6)}
-            for name, imp in sorted(zip(all_feature_names, mean_imps), key=lambda item: item[1], reverse=True)
-        ]
-
-        self.numeric_baselines: dict[str, float | int] = {
-            "Founding_Year": round(2026 - self.training_medians["Company_Age"]),
-            "Total_Funding_USD_Millions": round(self.training_medians["Total_Funding_USD_Millions"], 4),
-            "Revenue_ARR_Millions": round(self.training_medians["Revenue_ARR_Millions"], 4),
-            "Monthly_Burn_Rate_Millions": round(self.training_medians["Monthly_Burn_Rate_Millions"], 4),
-            "Runway_Months_2024": round(self.training_medians["Runway_Months_2024"], 4),
-            "Peak_Headcount_2023": round(self.training_medians["Peak_Headcount_2023"]),
-        }
+        self._finalize_metadata(
+            raw_cats=raw_cats,
+            mean_medians=np.mean(fold_medians, axis=0),
+            mean_caps=np.mean(fold_caps, axis=0),
+            mean_imps=np.mean(fold_imps, axis=0),
+            ohe_names=ohe_names,
+        )
 
     def _load_benchmarks(self) -> BenchmarksResponse:
         report_files = {

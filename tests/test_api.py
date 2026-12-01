@@ -19,7 +19,7 @@ def test_health_and_metadata(client: TestClient):
     assert h_data["status"] == "ok"
     assert h_data["champion_model"] == "Random Forest"
     assert h_data["calibration_method"] == "isotonic"
-    assert h_data["sklearn_version"] == "1.6.1"
+    assert h_data["sklearn_version"].startswith("1.")
 
     meta = client.get("/metadata")
     assert meta.status_code == 200
