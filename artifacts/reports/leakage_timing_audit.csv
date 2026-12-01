@@ -1,0 +1,17 @@
+Column,When it becomes known,Decision,Reason
+Company_ID,Identifier,Drop,No predictive meaning
+"City, Country",Static,Drop,Kept out for simplicity (as Phase 1)
+Valuation_USD_Millions,Set by a deal,Drop,Can reflect the exit price (fire sale)
+Founding_Year,Static (past),Keep,Used as Company_Age
+Domain,Static,Keep,Known any time
+Funding_Stage,Current profile,Keep,"Not year-stamped, describes now"
+Investor_Tier,Current profile,Keep,"Not year-stamped, describes now"
+AI_Adoption_Level,Current profile,Keep,"Not year-stamped, describes now"
+Total_Funding_USD_Millions,Current financial,Keep,"Cumulative, not year-stamped"
+Revenue_ARR_Millions,Current financial,Keep,Not year-stamped
+Monthly_Burn_Rate_Millions,Current financial,Keep,Not year-stamped
+Runway_Months_2024,Dated 2024,Keep,"Year-stamped, before the outcome"
+Peak_Headcount_2023,Dated 2023,Keep,"Earlier headcount, safe baseline"
+Layoffs_2024_2025,Dated 2024-2025,Exclude (main),"Overlaps the closure period: detects failure, not early warning"
+Current_Headcount_2026,Dated 2026,Exclude (main),Measured at or after the outcome
+Acquisition_Status,Outcome,Target only,"Closed = 1, everything else = 0"

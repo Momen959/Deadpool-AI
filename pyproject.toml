@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deadpool-ai"
+version = "0.2.0"
+description = "Deadpool AI: Early-warning startup closure risk prediction API and Streamlit app"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "fastapi>=0.115.0",
+    "httpx>=0.27.0",
+    "joblib>=1.4.0",
+    "numpy>=1.26.0,<3.0",
+    "pandas>=2.2.0,<3.0",
+    "pydantic>=2.7.0",
+    "python-multipart>=0.0.9",
+    "scikit-learn==1.6.1",
+    "streamlit>=1.40.0",
+    "uvicorn[standard]>=0.30.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+benchmarks = [
+    "lightgbm>=4.0.0",
+    "xgboost>=2.0.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["deadpool_features"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
