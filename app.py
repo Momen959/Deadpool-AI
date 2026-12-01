@@ -17,7 +17,13 @@ SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from deadpool.ui_client import ApiClientError, DeadpoolApiClient, LocalModelClient  # noqa: E402
+from deadpool.ui_client import (  # noqa: E402
+    ApiClientError,
+    DeadpoolApiClient,
+    LocalModelClient,
+    build_driver_chart_df,
+    format_driver_value,
+)
 
 st.set_page_config(
     page_title="Deadpool AI · Closure Early Warning",
@@ -317,24 +323,8 @@ def _render_sidebar(api_url_init: str) -> tuple[str, str, Any | None, dict[str, 
     return workspace, api_url or "embedded", client, health_info
 
 
-def _format_driver_val(val: Any) -> str:
-    if isinstance(val, bool):
-        return str(val)
-    if isinstance(val, int):
-        return f"{val:,}"
-    if isinstance(val, float):
-        return f"{val:,.2f}"
-    return str(val)
-
-
 def _render_driver_chart(drivers: list[dict[str, Any]]) -> alt.Chart:
-    df_drv = pd.DataFrame(drivers).head(8).copy()
-    df_drv["pct_pts"] = df_drv["probability_delta"] * 100.0
-    df_drv["input_display"] = df_drv["input_value"].map(_format_driver_val)
-    df_drv["baseline_display"] = df_drv["baseline_value"].map(_format_driver_val)
-    df_drv["effect"] = df_drv["probability_delta"].apply(
-        lambda d: "Increases risk" if d > 1e-4 else ("Reduces risk" if d < -1e-4 else "At baseline")
-    )
+    df_drv = build_driver_chart_df(drivers)
     return (
         alt.Chart(df_drv)
         .mark_bar(cornerRadiusEnd=3)
@@ -534,8 +524,8 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
             st.altair_chart(chart, width="stretch", theme=None)
 
             driver_df = pd.DataFrame(pred["drivers"])[["label", "input_value", "baseline_value", "probability_delta"]].copy()
-            driver_df["input_value"] = driver_df["input_value"].map(_format_driver_val)
-            driver_df["baseline_value"] = driver_df["baseline_value"].map(_format_driver_val)
+            driver_df["input_value"] = driver_df["input_value"].map(format_driver_value)
+            driver_df["baseline_value"] = driver_df["baseline_value"].map(format_driver_value)
             driver_df["probability_delta"] = driver_df["probability_delta"].map(lambda x: f"{x * 100:+.2f} pp")
             driver_df.columns = ["Feature", "Input", "Baseline", "Risk Shift"]
             st.dataframe(driver_df, width="stretch", hide_index=True)
@@ -651,7 +641,7 @@ def _render_batch_portfolio(client: DeadpoolApiClient, metadata: dict[str, Any])
     with ch1:
         st.subheader("Portfolio risk distribution")
         hist = (
-            alt.Chart(scored_df)
+            alt.Chart(scored_df[["Closure_Probability"]])
             .mark_bar(color="#1D4ED8", cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
             .encode(
                 x=alt.X("Closure_Probability:Q", bin=alt.Bin(maxbins=16), title="Calibrated Closure Probability"),

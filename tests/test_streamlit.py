@@ -131,3 +131,16 @@ def test_local_model_client_and_standalone_app(monkeypatch: pytest.MonkeyPatch):
     at.run()
     assert not at.exception
     assert any("Standalone model ready" in md.value for md in at.sidebar.markdown)
+
+
+def test_driver_chart_dataframe_serializes_cleanly_to_pyarrow():
+    import pyarrow as pa
+    from deadpool.ui_client import build_driver_chart_df
+
+    local = LocalModelClient()
+    meta = local.metadata()
+    for preset in meta["presets"]:
+        pred = local.predict(preset["payload"])
+        df = build_driver_chart_df(pred["drivers"])
+        table = pa.Table.from_pandas(df, preserve_index=False)
+        assert table.num_rows == len(df)

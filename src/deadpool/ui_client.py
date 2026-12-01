@@ -5,6 +5,35 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pandas as pd
+
+
+def format_driver_value(val: Any) -> str:
+    """Format heterogeneous input/baseline values cleanly for Arrow-safe display."""
+    if isinstance(val, bool):
+        return str(val)
+    if isinstance(val, int):
+        return f"{val:,}"
+    if isinstance(val, float):
+        return f"{val:,.2f}"
+    return str(val)
+
+
+def build_driver_chart_df(drivers: list[dict[str, Any]], limit: int = 8) -> pd.DataFrame:
+    """Build a strictly typed DataFrame for Altair & PyArrow driver charts."""
+    rows = []
+    for d in drivers[:limit]:
+        delta = float(d["probability_delta"])
+        rows.append(
+            {
+                "label": str(d["label"]),
+                "pct_pts": delta * 100.0,
+                "input_display": format_driver_value(d["input_value"]),
+                "baseline_display": format_driver_value(d["baseline_value"]),
+                "effect": "Increases risk" if delta > 1e-4 else ("Reduces risk" if delta < -1e-4 else "At baseline"),
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 class ApiClientError(RuntimeError):
