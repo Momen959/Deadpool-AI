@@ -527,9 +527,10 @@ class DeadpoolModelService:
         )
         advisory_mode = "rule_based"
         advisory_model = None
+        advisory_note = None
         if item.rephrase_with_llm:
             triggered = [r for r in recommendations if r.triggered]
-            advisory_summary, advisory_mode, advisory_model = rephrase_with_llm(
+            advisory_summary, advisory_mode, advisory_model, advisory_note = rephrase_with_llm(
                 closure_probability=prob,
                 risk_tier=tier,
                 triggered_items=triggered,
@@ -554,6 +555,7 @@ class DeadpoolModelService:
             advisory_summary=advisory_summary,
             advisory_mode=advisory_mode,
             advisory_model=advisory_model,
+            advisory_note=advisory_note,
             warnings=warnings,
         )
 

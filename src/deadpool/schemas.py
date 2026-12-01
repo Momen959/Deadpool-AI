@@ -101,6 +101,7 @@ class PredictionResponse(BaseModel):
     advisory_summary: str = ""
     advisory_mode: Literal["rule_based", "rule_based_llm_rephrased"] = "rule_based"
     advisory_model: Optional[str] = None
+    advisory_note: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
 
 

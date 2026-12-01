@@ -69,9 +69,10 @@ def test_hf_rephraser_falls_back_cleanly_without_token(monkeypatch: pytest.Monke
     assert "flagged" in res.advisory_summary.lower()
 
     triggered = [r for r in res.recommendations if r.triggered]
-    summary, mode, model = rephrase_with_llm(res.closure_probability, res.risk_tier, triggered, res.advisory_summary)
+    summary, mode, model, note = rephrase_with_llm(res.closure_probability, res.risk_tier, triggered, res.advisory_summary)
     assert mode == "rule_based"
     assert model is None
+    assert note is not None
     assert summary == res.advisory_summary
 
 
@@ -126,6 +127,7 @@ def test_hf_rephraser_calls_router_with_open_source_model(monkeypatch: pytest.Mo
         assert captured["model"] == "Qwen/Qwen2.5-7B-Instruct"
         assert res.advisory_mode == "rule_based_llm_rephrased"
         assert res.advisory_model == "Qwen/Qwen2.5-7B-Instruct"
+        assert res.advisory_note is None
         assert "<think>" not in res.advisory_summary
         assert "Extend runway above 6 months" in res.advisory_summary
     finally:

@@ -222,7 +222,8 @@ def _configured_hf_token() -> str:
 
 
 @st.cache_resource(show_spinner="Loading Stage A model pipeline...")
-def _get_local_client() -> LocalModelClient:
+def _get_local_client(cache_version: str = "2026-12-01-r3") -> LocalModelClient:
+    _ = cache_version
     return LocalModelClient()
 
 
@@ -407,8 +408,9 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
                     except ApiClientError as exc:
                         st.error(str(exc))
 
-    # Auto-score initial profile on first load so the readout starts populated.
-    if "last_prediction" not in st.session_state:
+    # Auto-score on first load or when an older session lacks Section 2.5 advisory fields.
+    cached_pred = st.session_state.get("last_prediction")
+    if not cached_pred or not cached_pred.get("recommendations") or not cached_pred.get("advisory_summary"):
         try:
             st.session_state["last_prediction"] = client.predict(_current_form_payload())
         except ApiClientError as exc:
@@ -577,43 +579,28 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
         for warn in pred.get("warnings", []):
             st.warning(warn)
 
-        tab_advice, tab_drivers, tab_ratios = st.tabs(
-            ["Actionable Recommendations", "Sensitivity Drivers", "Engineered Ratios vs Median"]
+        recs = pred.get("recommendations", [])
+        triggered_recs = [r for r in recs if r["triggered"]]
+        advisory_model = pred.get("advisory_model")
+        mode_label = (
+            f"Rule-Based + Hugging Face ({advisory_model})"
+            if pred.get("advisory_mode") == "rule_based_llm_rephrased" and advisory_model
+            else "Rule-Based Advisory (Section 2.5)"
         )
-        with tab_advice:
-            advisory_model = pred.get("advisory_model")
-            mode_label = (
-                f"Rule-Based + Hugging Face ({advisory_model})"
-                if pred.get("advisory_mode") == "rule_based_llm_rephrased" and advisory_model
-                else "Rule-Based Advisory (Section 2.5)"
-            )
-            st.caption(
-                f"{mode_label} · Thresholds are grounded in Stage A training data; rules never invent advice."
-            )
-            recs = pred.get("recommendations", [])
-            triggered_recs = [r for r in recs if r["triggered"]]
-            if st.session_state.get("form_rephrase_llm") and triggered_recs and pred.get("advisory_mode") == "rule_based":
-                st.info("No active Hugging Face token detected (or endpoint unavailable); showing deterministic rule summary.")
-            if triggered_recs:
-                st.warning(pred.get("advisory_summary", ""))
-            else:
-                st.success(pred.get("advisory_summary", ""))
+        advisory_text = pred.get("advisory_summary") or (
+            "No distress rules triggered." if not triggered_recs else "See triggered rules below."
+        )
+        st.caption(f"{mode_label} · Thresholds grounded in Stage A training data")
+        if triggered_recs:
+            st.warning(advisory_text)
+        else:
+            st.success(advisory_text)
+        if pred.get("advisory_note"):
+            st.info(pred["advisory_note"])
 
-            rule_rows = []
-            for r in recs:
-                obs = f"{r['metric_value']:.4f}" if r["metric_value"] is not None else "Imputed (N/A)"
-                rule_rows.append(
-                    {
-                        "Rule": str(r["rule_name"]),
-                        "Status": "Triggered" if r["triggered"] else "Within threshold",
-                        "Observed": obs,
-                        "Threshold": f"{r['threshold_value']:.4f}",
-                        "Recommendation": str(r["recommendation"]),
-                        "Threshold Source": str(r["threshold_source"]),
-                    }
-                )
-            st.dataframe(pd.DataFrame(rule_rows), width="stretch", hide_index=True)
-
+        tab_drivers, tab_advice, tab_ratios = st.tabs(
+            ["Sensitivity Drivers", "Actionable Recommendations", "Engineered Ratios vs Median"]
+        )
         with tab_drivers:
             st.caption(
                 "How replacing each individual input with its training baseline shifts the calibrated closure probability."
@@ -627,6 +614,28 @@ def _render_screener(client: DeadpoolApiClient, metadata: dict[str, Any]) -> Non
             driver_df["probability_delta"] = driver_df["probability_delta"].map(lambda x: f"{x * 100:+.2f} pp")
             driver_df.columns = ["Feature", "Input", "Baseline", "Risk Shift"]
             st.dataframe(driver_df, width="stretch", hide_index=True)
+
+        with tab_advice:
+            st.caption(
+                "Deterministic financial rules decide which signals need attention; an optional LLM only rephrases validated advice."
+            )
+            rule_rows = []
+            for r in recs:
+                obs = f"{r['metric_value']:.4f}" if r["metric_value"] is not None else "Imputed (N/A)"
+                rule_rows.append(
+                    {
+                        "Rule": str(r["rule_name"]),
+                        "Status": "Triggered" if r["triggered"] else "Within threshold",
+                        "Observed": obs,
+                        "Threshold": f"{r['threshold_value']:.4f}",
+                        "Recommendation": str(r["recommendation"]),
+                        "Threshold Source": str(r["threshold_source"]),
+                    }
+                )
+            if rule_rows:
+                st.dataframe(pd.DataFrame(rule_rows), width="stretch", hide_index=True)
+            else:
+                st.info("Click Score Closure Risk to evaluate Section 2.5 financial rules.")
 
         with tab_ratios:
             medians = metadata["training_medians"]

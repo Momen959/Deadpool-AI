@@ -215,11 +215,14 @@ def rephrase_with_llm(
     fallback_summary: str,
     llm_model: str | None = None,
     hf_token: str | None = None,
-) -> tuple[str, Literal["rule_based", "rule_based_llm_rephrased"], str | None]:
+) -> tuple[str, Literal["rule_based", "rule_based_llm_rephrased"], str | None, str | None]:
     """Optionally rephrase validated rule-based advice via Hugging Face Inference Providers."""
+    if not triggered_items:
+        return fallback_summary, "rule_based", None, None
+
     token = _resolve_hf_token(hf_token)
-    if not token or not triggered_items:
-        return fallback_summary, "rule_based", None
+    if not token:
+        return fallback_summary, "rule_based", None, "No HF_TOKEN configured; showing deterministic rule summary."
 
     base_url = os.getenv("DEADPOOL_LLM_BASE_URL", HF_ROUTER_BASE_URL).strip().rstrip("/")
     model = (
@@ -240,6 +243,7 @@ def rephrase_with_llm(
         "Do not invent any new advice, metrics, or numbers."
     )
 
+    note: str | None = None
     try:
         resp = httpx.post(
             f"{base_url}/chat/completions",
@@ -262,8 +266,12 @@ def rephrase_with_llm(
             content = resp.json()["choices"][0]["message"]["content"]
             cleaned = _strip_reasoning_tags(str(content))
             if cleaned:
-                return cleaned, "rule_based_llm_rephrased", model
+                return cleaned, "rule_based_llm_rephrased", model, None
+        elif resp.status_code == 402:
+            note = "Hugging Face returned HTTP 402 (Inference Providers credits needed); using deterministic rules."
+        else:
+            note = f"Hugging Face returned HTTP {resp.status_code}; using deterministic rules."
     except Exception:
-        pass
+        note = "Hugging Face endpoint unreachable; using deterministic rules."
 
-    return fallback_summary, "rule_based", None
+    return fallback_summary, "rule_based", None, note
